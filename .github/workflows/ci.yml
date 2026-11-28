@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -18,8 +19,24 @@ jobs:
   build-and-lint:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: reserva
+          POSTGRES_PASSWORD: reserva_test
+          POSTGRES_DB: reservamais_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reserva -d reservamais_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     env:
       NEXT_TELEMETRY_DISABLED: 1
+      TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/reservamais_test
 
     defaults:
       run:
@@ -37,6 +54,13 @@ jobs:
       - name: Instalar dependências
         id: install
         run: npm ci
+
+      - name: Preparar banco de testes
+        id: database
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/001-inicial.sql
 
       - name: Lint
         id: lint
@@ -57,6 +81,7 @@ jobs:
           script: |
             const falhou =
               '${{ steps.install.outcome }}' === 'failure' ? 'install' :
+              '${{ steps.database.outcome }}' === 'failure' ? 'database' :
               '${{ steps.lint.outcome }}' === 'failure' ? 'lint' :
               '${{ steps.tests.outcome }}' === 'failure' ? 'tests' :
               '${{ steps.build.outcome }}' === 'failure' ? 'build' :
@@ -66,6 +91,10 @@ jobs:
               install: [
                 'As dependências resolveram não colaborar.',
                 'O npm encontrou um problema antes de começar.',
+              ],
+              database: [
+                'O PostgreSQL resolveu tirar férias.',
+                'O banco de testes não colaborou.',
               ],
               lint: [
                 'O ESLint leu o código e pediu um tempo.',
