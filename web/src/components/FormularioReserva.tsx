@@ -9,7 +9,7 @@ import { validarSolicitacao } from "../modules/reserva/reserva.service";
 interface Props {
   recurso: Recurso;
   onCancelar: () => void;
-  onSolicitar: (dados: NovaReserva) => void;
+  onSolicitar: (dados: NovaReserva) => Promise<void>;
 }
 
 const horas = Array.from({ length: 24 }, (_, i) =>
@@ -28,9 +28,12 @@ export default function FormularioReserva({
   const [dataFim, setDataFim] = useState("");
   const [horaFim, setHoraFim] = useState("");
   const [erro, setErro] = useState("");
+  const [enviando, setEnviando] = useState(false);
 
-  function enviarSolicitacao(evento: FormEvent<HTMLFormElement>) {
+  async function enviarSolicitacao(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
+    if (enviando) return;
+    setEnviando(true);
     setErro("");
 
     const dados: NovaReserva = {
@@ -49,13 +52,15 @@ export default function FormularioReserva({
 
     try {
       validarSolicitacao(dados);
-      onSolicitar(dados);
+      await onSolicitar({ ...dados, inicio: new Date(dados.inicio).toISOString(), fim: new Date(dados.fim).toISOString() });
     } catch (error) {
       setErro(
         error instanceof Error
           ? error.message
           : "Não foi possível solicitar a reserva."
       );
+    } finally {
+      setEnviando(false);
     }
   }
 
@@ -239,6 +244,7 @@ export default function FormularioReserva({
           <button
             type="button"
             onClick={onCancelar}
+            disabled={enviando}
             className="cursor-pointer rounded-lg border border-slate-300 px-5 py-3 text-sm font-medium hover:bg-slate-100"
           >
             Cancelar
@@ -246,9 +252,10 @@ export default function FormularioReserva({
 
           <button
             type="submit"
+            disabled={enviando}
             className="cursor-pointer rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700"
           >
-            Enviar solicitação
+            {enviando ? "Enviando..." : "Enviar solicitação"}
           </button>
         </div>
       </form>

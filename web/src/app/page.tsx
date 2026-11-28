@@ -1,5 +1,9 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { Recurso } from "../modules/catalogo/recurso";
 import CatalogoRecursos from "../components/CatalogoRecursos";
-import { listarRecursos } from "../modules/catalogo/catalogo.service";
+
 
 const menu = [
   "Visão geral",
@@ -10,24 +14,50 @@ const menu = [
 ];
 
 export default function Home() {
-  const recursos = listarRecursos();
+  const [secao, setSecao] = useState("Visão geral");
+  const [recursos, setRecursos] = useState<Recurso[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState("");
+  const [pendentes, setPendentes] = useState(0);
+  const [confirmadas, setConfirmadas] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function carregar() {
+      try {
+        const resposta = await fetch("/api/recursos", {
+          cache: "no-store", signal: controller.signal,
+        });
+        if (!resposta.ok) throw new Error("Falha ao consultar recursos.");
+        const dados = await resposta.json();
+        if (!Array.isArray(dados)) throw new Error("Resposta inválida.");
+        if (!controller.signal.aborted) setRecursos(dados);
+      } catch {
+        if (!controller.signal.aborted) setErro("Não foi possível carregar os recursos. Verifique o banco de dados e recarregue a página.");
+      } finally {
+        if (!controller.signal.aborted) setCarregando(false);
+      }
+    }
+    void carregar();
+    return () => controller.abort();
+  }, []);
 
   const indicadores = [
     {
       titulo: "Recursos cadastrados",
-      valor: recursos.length,
+      valor: carregando || erro ? "—" : recursos.length,
     },
     {
       titulo: "Recursos disponíveis",
-      valor: recursos.filter((r) => r.disponivel).length,
+      valor: carregando || erro ? "—" : recursos.filter((r) => r.disponivel).length,
     },
     {
       titulo: "Reservas pendentes",
-      valor: 0,
+      valor: pendentes,
     },
     {
       titulo: "Reservas confirmadas",
-      valor: 0,
+      valor: confirmadas,
     },
   ];
 
@@ -50,17 +80,20 @@ export default function Home() {
         </p>
 
         <nav className="space-y-2">
-          {menu.map((item, index) => (
-            <div
+          {menu.map((item) => (
+            <button
+              type="button"
+              onClick={() => setSecao(item)}
+              aria-current={secao === item ? "page" : undefined}
               key={item}
-              className={`rounded-lg px-4 py-3 text-sm ${
-                index === 0
+              className={`w-full cursor-pointer rounded-lg px-4 py-3 text-left text-sm ${
+                secao === item
                   ? "bg-blue-600 font-semibold text-white"
                   : "text-slate-300"
               }`}
             >
               {item}
-            </div>
+            </button>
           ))}
         </nav>
 
@@ -84,7 +117,7 @@ export default function Home() {
             </p>
 
             <h2 className="text-xl font-semibold">
-              Visão geral
+              {secao}
             </h2>
           </div>
 
@@ -128,7 +161,19 @@ export default function Home() {
           </section>
 
           {/* Componente do catálogo */}
-          <CatalogoRecursos />
+          {carregando ? (
+            <p role="status" className="rounded-xl bg-white p-6 text-slate-600">Carregando recursos...</p>
+          ) : erro ? (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-red-700">
+              <p>{erro}</p>
+              <button type="button" className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-white" onClick={() => window.location.reload()}>Tentar novamente</button>
+            </div>
+          ) : (
+            <CatalogoRecursos secao={secao} todosRecursos={recursos} onReservasChange={(reservas) => {
+              setPendentes(reservas.filter((r) => r.status === "PENDENTE").length);
+              setConfirmadas(reservas.filter((r) => r.status === "CONFIRMADA").length);
+            }} />
+          )}
 
           <footer className="mt-8 text-center text-xs text-slate-500">
             Reserva+ — Projeto Integrador I — GCC267

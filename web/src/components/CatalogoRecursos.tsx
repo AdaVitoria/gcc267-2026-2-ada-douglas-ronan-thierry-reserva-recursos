@@ -1,22 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import {
-  listarRecursos,
-  filtrarRecursos,
-} from "../modules/catalogo/catalogo.service";
+import { useEffect, useRef, useState } from "react";
 import type { Recurso } from "../modules/catalogo/recurso";
 import type {
   NovaReserva,
   Reserva,
 } from "../modules/reserva/reserva";
-import {
-  validarSolicitacao,
-  existeConflito,
-} from "../modules/reserva/reserva.service";
 import FormularioReserva from "./FormularioReserva";
 
-export default function CatalogoRecursos() {
+type Props = { secao: string; todosRecursos: Recurso[]; onReservasChange: (reservas: Reserva[]) => void };
+
+export default function CatalogoRecursos({ secao, todosRecursos, onReservasChange }: Props) {
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState("");
   const [setor, setSetor] = useState("");
@@ -27,7 +21,28 @@ export default function CatalogoRecursos() {
   const [reservas, setReservas] = useState<Reserva[]>([]);
   const [mensagem, setMensagem] = useState("");
 
-  const todosRecursos = listarRecursos();
+  const [atualizando, setAtualizando] = useState(false);
+  const [erroAprovacao, setErroAprovacao] = useState("");
+  const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
+  const callback = useRef(onReservasChange);
+  useEffect(() => { callback.current = onReservasChange; }, [onReservasChange]);
+  useEffect(() => {
+    let ativo = true;
+    async function carregar() {
+      try {
+        const resposta = await fetch("/api/reservas", { cache: "no-store" });
+        const dados = await resposta.json();
+        if (!resposta.ok) throw new Error(dados.erro || "Erro ao carregar reservas.");
+        if (!Array.isArray(dados)) throw new Error("Resposta inválida.");
+        if (ativo) { setReservas(dados); callback.current(dados); }
+      } catch (e) {
+        if (ativo) setErro(e instanceof Error ? e.message : "Erro ao carregar reservas.");
+      } finally { if (ativo) setCarregando(false); }
+    }
+    void carregar();
+    return () => { ativo = false; };
+  }, []);
 
   const tipos = [
     ...new Set(todosRecursos.map((r) => r.tipo)),
@@ -37,7 +52,7 @@ export default function CatalogoRecursos() {
     ...new Set(todosRecursos.map((r) => r.setor)),
   ];
 
-  const recursos = filtrarRecursos(busca, tipo, setor);
+  const recursos = todosRecursos.filter((r) => r.nome.toLocaleLowerCase("pt-BR").includes(busca.trim().toLocaleLowerCase("pt-BR")) && (!tipo || r.tipo === tipo) && (!setor || r.setor === setor));
 
   function limparFiltros() {
     setBusca("");
@@ -50,43 +65,49 @@ export default function CatalogoRecursos() {
     setRecursoSelecionado(recurso);
   }
 
-  function registrarReserva(dados: NovaReserva) {
-    validarSolicitacao(dados);
-
-    const recurso = todosRecursos.find(
-      (r) => r.id === dados.recursoId
-    );
-
-    if (!recurso || !recurso.disponivel) {
-      throw new Error("Este recurso está indisponível.");
-    }
-
-    if (existeConflito(dados, reservas)) {
-      throw new Error(
-        "Já existe uma reserva confirmada nesse período."
-      );
-    }
-
-    const novaReserva: Reserva = {
-      ...dados,
-      id: crypto.randomUUID(),
-      status: "PENDENTE",
-      criadaEm: new Date().toISOString(),
-    };
-
-    setReservas((anteriores) => [
-      ...anteriores,
-      novaReserva,
-    ]);
-
+  async function registrarReserva(dados: NovaReserva) {
+    const resposta = await fetch("/api/reservas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dados),
+    });
+    const resultado = await resposta.json();
+    if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível registrar a reserva.");
+    const atualizadas = [...reservas, resultado as Reserva];
+    setReservas(atualizadas);
+    onReservasChange(atualizadas);
     setRecursoSelecionado(null);
-
-    setMensagem(
-      "Solicitação registrada com sucesso! Aguarde a aprovação."
-    );
+    setMensagem("Solicitação registrada com sucesso! Aguarde a aprovação.");
   }
 
-  if (recursoSelecionado) {
+  async function atualizarReserva(id: Reserva["id"], status: "CONFIRMADA" | "REJEITADA") {
+    setAtualizando(true);
+    setErroAprovacao("");
+    setMensagem("");
+    try {
+      const resposta = await fetch("/api/reservas", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const resultado = await resposta.json();
+      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível atualizar a reserva.");
+      const atualizadas = reservas.map((r) => r.id === id ? resultado as Reserva : r);
+      setReservas(atualizadas);
+      onReservasChange(atualizadas);
+      setMensagem(status === "CONFIRMADA" ? "Reserva aprovada com sucesso!" : "Reserva recusada com sucesso!");
+    } catch (e) {
+      setErroAprovacao(e instanceof Error ? e.message : "Erro ao atualizar reserva.");
+    } finally {
+      setAtualizando(false);
+    }
+  }
+
+  const pendentes = reservas.filter((r) => r.status === "PENDENTE");
+  const mostrarCatalogo = secao === "Visão geral" || secao === "Catálogo de recursos";
+  const mostrarReservas = secao === "Visão geral" || secao === "Minhas reservas";
+
+  if (recursoSelecionado && mostrarCatalogo) {
     return (
       <FormularioReserva
         recurso={recursoSelecionado}
@@ -98,6 +119,8 @@ export default function CatalogoRecursos() {
 
   return (
     <div className="space-y-8">
+      {erro && <div role="alert" className="rounded-lg bg-red-50 p-4 text-red-700">{erro}</div>}
+      {carregando && <p>Carregando reservas...</p>}
       {mensagem && (
         <div
           role="status"
@@ -107,7 +130,7 @@ export default function CatalogoRecursos() {
         </div>
       )}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      {mostrarCatalogo && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-xl font-bold">
           Catálogo de recursos
         </h2>
@@ -239,7 +262,7 @@ export default function CatalogoRecursos() {
 
                 <button
                   type="button"
-                  disabled={!recurso.disponivel}
+                  disabled={!recurso.disponivel || carregando || !!erro}
                   onClick={() => abrirFormulario(recurso)}
                   className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
                 >
@@ -261,10 +284,10 @@ export default function CatalogoRecursos() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* Solicitações registradas */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      {mostrarReservas && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-xl font-bold">
           Minhas reservas
         </h2>
@@ -294,7 +317,7 @@ export default function CatalogoRecursos() {
                       {recurso?.nome ?? "Recurso"}
                     </h3>
 
-                    <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">
+                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${reserva.status === "CONFIRMADA" ? "bg-green-100 text-green-700" : reserva.status === "PENDENTE" ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"}`}>
                       {reserva.status}
                     </span>
                   </div>
@@ -323,7 +346,33 @@ export default function CatalogoRecursos() {
             })}
           </div>
         )}
-      </section>
+      </section>}
+      {secao === "Aprovações" && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-xl font-bold">Aprovações</h2>
+          <p className="mb-6 mt-1 text-sm text-slate-500">Gerencie as solicitações pendentes.</p>
+          {erroAprovacao && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-red-700">{erroAprovacao}</p>}
+          {!carregando && !erro && pendentes.length === 0 && <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">Nenhuma solicitação pendente.</p>}
+          <div className="space-y-4">
+            {pendentes.map((reserva) => (
+              <article key={reserva.id} className="rounded-lg border border-slate-200 p-4">
+                <h3 className="font-semibold">{todosRecursos.find((r) => r.id === reserva.recursoId)?.nome ?? "Recurso"}</h3>
+                <div className="mt-3 space-y-1 text-sm text-slate-600">
+                  <p>Solicitante: {reserva.solicitante}</p>
+                  <p>Finalidade: {reserva.finalidade}</p>
+                  <p>Início: {new Date(reserva.inicio).toLocaleString("pt-BR")}</p>
+                  <p>Fim: {new Date(reserva.fim).toLocaleString("pt-BR")}</p>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "CONFIRMADA")} className="rounded-lg bg-green-600 px-4 py-2 font-semibold text-white hover:bg-green-700 disabled:opacity-50">Aprovar</button>
+                  <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "REJEITADA")} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50">Recusar</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      {secao === "Notificações" && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-xl font-bold">Notificações</h2><p className="mt-2 text-sm text-slate-500">Funcionalidade em desenvolvimento.</p></section>}
     </div>
   );
 }
