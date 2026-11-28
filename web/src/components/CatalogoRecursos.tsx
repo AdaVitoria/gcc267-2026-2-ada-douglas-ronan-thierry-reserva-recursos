@@ -6,6 +6,7 @@ import type {
   NovaReserva,
   Reserva,
 } from "../modules/reserva/reserva";
+import ListaNotificacoes from "./ListaNotificacoes";
 import FormularioReserva from "./FormularioReserva";
 
 type Props = { secao: string; todosRecursos: Recurso[]; onReservasChange: (reservas: Reserva[]) => void };
@@ -80,7 +81,8 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
     setMensagem("Solicitação registrada com sucesso! Aguarde a aprovação.");
   }
 
-  async function atualizarReserva(id: Reserva["id"], status: "CONFIRMADA" | "REJEITADA") {
+  async function atualizarReserva(id: Reserva["id"], status: "CONFIRMADA" | "RECUSADA" | "CANCELADA") {
+    if (status === "CANCELADA" && !window.confirm("Deseja cancelar esta reserva?")) return;
     setAtualizando(true);
     setErroAprovacao("");
     setMensagem("");
@@ -95,7 +97,7 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
       const atualizadas = reservas.map((r) => r.id === id ? resultado as Reserva : r);
       setReservas(atualizadas);
       onReservasChange(atualizadas);
-      setMensagem(status === "CONFIRMADA" ? "Reserva aprovada com sucesso!" : "Reserva recusada com sucesso!");
+      setMensagem(status === "CANCELADA" ? "Reserva cancelada com sucesso!" : status === "CONFIRMADA" ? "Reserva aprovada com sucesso!" : "Reserva recusada com sucesso!");
     } catch (e) {
       setErroAprovacao(e instanceof Error ? e.message : "Erro ao atualizar reserva.");
     } finally {
@@ -288,6 +290,7 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
 
       {/* Solicitações registradas */}
       {mostrarReservas && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        {erroAprovacao && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-red-700">{erroAprovacao}</p>}
         <h2 className="text-xl font-bold">
           Minhas reservas
         </h2>
@@ -341,6 +344,9 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
                       {new Date(reserva.fim).toLocaleString("pt-BR")}
                     </p>
                   </div>
+                  {(reserva.status === "PENDENTE" || reserva.status === "CONFIRMADA") && (
+                    <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "CANCELADA")} className="mt-4 rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50">Cancelar reserva</button>
+                  )}
                 </article>
               );
             })}
@@ -365,14 +371,14 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
                 </div>
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "CONFIRMADA")} className="rounded-lg bg-green-600 px-4 py-2 font-semibold text-white hover:bg-green-700 disabled:opacity-50">Aprovar</button>
-                  <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "REJEITADA")} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50">Recusar</button>
+                  <button type="button" disabled={atualizando} onClick={() => void atualizarReserva(reserva.id, "RECUSADA")} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50">Recusar</button>
                 </div>
               </article>
             ))}
           </div>
         </section>
       )}
-      {secao === "Notificações" && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm"><h2 className="text-xl font-bold">Notificações</h2><p className="mt-2 text-sm text-slate-500">Funcionalidade em desenvolvimento.</p></section>}
+      {secao === "Notificações" && <ListaNotificacoes />}
     </div>
   );
 }

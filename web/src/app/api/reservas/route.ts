@@ -124,7 +124,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   let id: string;
-  let status: "CONFIRMADA" | "RECUSADA";
+  let status: "CONFIRMADA" | "RECUSADA" | "CANCELADA";
 
   try {
     const corpo = await request.json();
@@ -140,7 +140,8 @@ export async function PATCH(request: Request) {
 
     if (
       corpo.status !== "CONFIRMADA" &&
-      corpo.status !== "RECUSADA"
+      corpo.status !== "RECUSADA" &&
+      corpo.status !== "CANCELADA"
     ) {
       throw new Error("Status da reserva inválido.");
     }
@@ -181,7 +182,8 @@ export async function PATCH(request: Request) {
       mensagem ===
         "Já existe uma reserva confirmada nesse período." ||
       mensagem ===
-        "Somente reservas pendentes podem ser aprovadas ou rejeitadas."
+        "Somente reservas pendentes podem ser aprovadas ou rejeitadas." ||
+      mensagem === "Somente reservas pendentes ou confirmadas podem ser canceladas."
     ) {
       return NextResponse.json(
         { erro: mensagem },

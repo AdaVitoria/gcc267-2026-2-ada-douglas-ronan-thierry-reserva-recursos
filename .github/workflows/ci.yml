@@ -35,11 +35,16 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Instalar dependências
+        id: install
         run: npm ci
 
       - name: Lint
         id: lint
         run: npm run lint
+
+      - name: Testes automatizados
+        id: tests
+        run: npm test
 
       - name: Build
         id: build
@@ -50,14 +55,28 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const falhou = '${{ steps.lint.outcome }}' === 'failure' ? 'lint' : 'build'
+            const falhou =
+              '${{ steps.install.outcome }}' === 'failure' ? 'install' :
+              '${{ steps.lint.outcome }}' === 'failure' ? 'lint' :
+              '${{ steps.tests.outcome }}' === 'failure' ? 'tests' :
+              '${{ steps.build.outcome }}' === 'failure' ? 'build' :
+              'configuração da CI'
 
             const piadas = {
+              install: [
+                'As dependências resolveram não colaborar.',
+                'O npm encontrou um problema antes de começar.',
+              ],
               lint: [
                 'O ESLint leu o código e pediu um tempo.',
                 'Boa notícia: o lint funciona. Má notícia: é exatamente por isso que estamos aqui.',
                 'O lint encontrou coisas. Várias coisas. Ele gostaria de conversar.',
                 'Ninguém gosta do lint até o dia em que ele estava certo.',
+              ],
+              tests: [
+                'Os testes encontraram um problema.',
+                'O Vitest pediu uma revisão nas regras de negócio.',
+                'Melhor descobrir agora do que na apresentação.',
               ],
               build: [
                 'O lint passou, então o código está impecavelmente escrito — e quebrado.',
@@ -67,8 +86,12 @@ jobs:
               ],
             }
 
-            const lista = piadas[falhou]
-            const piada = lista[Number('${{ github.run_number }}') % lista.length]
+            const lista = piadas[falhou] ?? [
+              'Verifique os logs da execução.'
+            ]
+
+            const piada =
+              lista[Number('${{ github.run_number }}') % lista.length]
 
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}` +
                         `/actions/runs/${context.runId}`

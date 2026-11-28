@@ -1,3 +1,4 @@
+import { registrarNotificacao } from "../notificacao/notificacao.repository";
 import { pool } from "../../infra/database";
 import type { NovaReserva, Reserva } from "./reserva";
 
@@ -63,34 +64,46 @@ export async function buscarReservaDoBancoPorId(
 export async function criarReservaNoBanco(
   dados: NovaReserva
 ): Promise<Reserva> {
-  const resultado = await pool.query<ReservaBanco>(
-    `
-      INSERT INTO reservas (
-        recurso_id,
-        solicitante,
-        finalidade,
-        inicio,
-        fim,
-        status
-      )
-      VALUES ($1, $2, $3, $4, $5, 'PENDENTE')
-      RETURNING ${camposReserva}
-    `,
-    [
-      dados.recursoId,
-      dados.solicitante.trim(),
-      dados.finalidade.trim(),
-      dados.inicio,
-      dados.fim,
-    ]
-  );
+  const cliente = await pool.connect();
+  try {
+    await cliente.query("BEGIN");
+    const resultado = await cliente.query<ReservaBanco>(
+      `
+        INSERT INTO reservas (
+          recurso_id,
+          solicitante,
+          finalidade,
+          inicio,
+          fim,
+          status
+        )
+        VALUES ($1, $2, $3, $4, $5, 'PENDENTE')
+        RETURNING ${camposReserva}
+      `,
+      [
+        dados.recursoId,
+        dados.solicitante.trim(),
+        dados.finalidade.trim(),
+        dados.inicio,
+        dados.fim,
+      ]
+    );
 
-  return converterReserva(resultado.rows[0]);
+    const reserva = converterReserva(resultado.rows[0]);
+    await registrarNotificacao(cliente, reserva.id, "SOLICITACAO", `Solicitação de ${reserva.solicitante} registrada. Aguarde a aprovação.`);
+    await cliente.query("COMMIT");
+    return reserva;
+  } catch (erro) {
+    await cliente.query("ROLLBACK");
+    throw erro;
+  } finally {
+    cliente.release();
+  }
 }
 
 export async function atualizarStatusReservaNoBanco(
   id: string,
-  status: "CONFIRMADA" | "RECUSADA"
+  status: "CONFIRMADA" | "RECUSADA" | "CANCELADA"
 ): Promise<Reserva> {
   const cliente = await pool.connect();
 
@@ -116,7 +129,11 @@ export async function atualizarStatusReservaNoBanco(
       throw new Error("Reserva não encontrada.");
     }
 
-    if (reserva.status !== "PENDENTE") {
+    if (status === "CANCELADA") {
+      if (reserva.status !== "PENDENTE" && reserva.status !== "CONFIRMADA") {
+        throw new Error("Somente reservas pendentes ou confirmadas podem ser canceladas.");
+      }
+    } else if (reserva.status !== "PENDENTE") {
       throw new Error(
         "Somente reservas pendentes podem ser aprovadas ou rejeitadas."
       );
@@ -150,7 +167,7 @@ export async function atualizarStatusReservaNoBanco(
     }
 
     const statusBanco =
-      status === "RECUSADA" ? "REJEITADA" : "CONFIRMADA";
+      status === "RECUSADA" ? "REJEITADA" : status;
 
     const atualizada = await cliente.query<ReservaBanco>(
       `
@@ -162,6 +179,7 @@ export async function atualizarStatusReservaNoBanco(
       [statusBanco, id]
     );
 
+    await registrarNotificacao(cliente, id, status === "CANCELADA" ? "CANCELAMENTO" : status === "CONFIRMADA" ? "APROVACAO" : "REJEICAO", `Reserva de ${reserva.solicitante} ${status === "CANCELADA" ? "cancelada" : status === "CONFIRMADA" ? "aprovada" : "recusada"}.`);
     await cliente.query("COMMIT");
 
     return converterReserva(atualizada.rows[0]);
