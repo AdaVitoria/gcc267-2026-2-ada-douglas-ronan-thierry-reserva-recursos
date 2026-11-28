@@ -15,6 +15,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
+      - ./database/002-recursos.sql:/docker-entrypoint-initdb.d/002-recursos.sql:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reserva -d reservamais"]
