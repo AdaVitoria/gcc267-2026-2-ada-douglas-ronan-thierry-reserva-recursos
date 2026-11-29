@@ -1,23 +1,23 @@
 import { NextResponse } from "next/server";
-import { listarRecursosDoBanco } from "../../../modules/catalogo/catalogo.repository";
+import { listarRecursosDoServico } from "../../../modules/catalogo/catalogo.client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const recursos = await listarRecursosDoBanco();
+    const recursos = await listarRecursosDoServico();
 
     return NextResponse.json(recursos);
   } catch (erro) {
-    console.error("Erro ao consultar recursos:", erro);
+    console.error("Erro ao consultar serviço de Catálogo:", erro);
 
     return NextResponse.json(
       {
-        erro: "Não foi possível consultar os recursos.",
+        erro: "Serviço de Catálogo temporariamente indisponível.",
       },
       {
-        status: 500,
+        status: 503,
       }
     );
   }

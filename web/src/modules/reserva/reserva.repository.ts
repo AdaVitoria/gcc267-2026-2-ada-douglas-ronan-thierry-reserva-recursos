@@ -1,4 +1,4 @@
-import { registrarNotificacao } from "../notificacao/notificacao.repository";
+import { registrarEventoNotificacao } from "../../infra/outbox.repository";
 import { pool } from "../../infra/database";
 import type { NovaReserva, Reserva } from "./reserva";
 
@@ -25,7 +25,9 @@ type ReservaBanco = Omit<
   criadaEm: Date;
 };
 
-function converterReserva(reserva: ReservaBanco): Reserva {
+function converterReserva(
+  reserva: ReservaBanco
+): Reserva {
   return {
     ...reserva,
     inicio: reserva.inicio.toISOString(),
@@ -58,15 +60,19 @@ export async function buscarReservaDoBancoPorId(
 
   const reserva = resultado.rows[0];
 
-  return reserva ? converterReserva(reserva) : undefined;
+  return reserva
+    ? converterReserva(reserva)
+    : undefined;
 }
 
 export async function criarReservaNoBanco(
   dados: NovaReserva
 ): Promise<Reserva> {
   const cliente = await pool.connect();
+
   try {
     await cliente.query("BEGIN");
+
     const resultado = await cliente.query<ReservaBanco>(
       `
         INSERT INTO reservas (
@@ -90,8 +96,19 @@ export async function criarReservaNoBanco(
     );
 
     const reserva = converterReserva(resultado.rows[0]);
-    await registrarNotificacao(cliente, reserva.id, "SOLICITACAO", `Solicitação de ${reserva.solicitante} registrada. Aguarde a aprovação.`);
+
+    const mensagem =
+      `Solicitação de ${reserva.solicitante} registrada. Aguarde a aprovação.`;
+
+    await registrarEventoNotificacao(
+      cliente,
+      reserva.id,
+      "SOLICITACAO",
+      mensagem
+    );
+
     await cliente.query("COMMIT");
+
     return reserva;
   } catch (erro) {
     await cliente.query("ROLLBACK");
@@ -130,8 +147,13 @@ export async function atualizarStatusReservaNoBanco(
     }
 
     if (status === "CANCELADA") {
-      if (reserva.status !== "PENDENTE" && reserva.status !== "CONFIRMADA") {
-        throw new Error("Somente reservas pendentes ou confirmadas podem ser canceladas.");
+      if (
+        reserva.status !== "PENDENTE" &&
+        reserva.status !== "CONFIRMADA"
+      ) {
+        throw new Error(
+          "Somente reservas pendentes ou confirmadas podem ser canceladas."
+        );
       }
     } else if (reserva.status !== "PENDENTE") {
       throw new Error(
@@ -167,7 +189,9 @@ export async function atualizarStatusReservaNoBanco(
     }
 
     const statusBanco =
-      status === "RECUSADA" ? "REJEITADA" : status;
+      status === "RECUSADA"
+        ? "REJEITADA"
+        : status;
 
     const atualizada = await cliente.query<ReservaBanco>(
       `
@@ -179,7 +203,30 @@ export async function atualizarStatusReservaNoBanco(
       [statusBanco, id]
     );
 
-    await registrarNotificacao(cliente, id, status === "CANCELADA" ? "CANCELAMENTO" : status === "CONFIRMADA" ? "APROVACAO" : "REJEICAO", `Reserva de ${reserva.solicitante} ${status === "CANCELADA" ? "cancelada" : status === "CONFIRMADA" ? "aprovada" : "recusada"}.`);
+    const tipo =
+      status === "CANCELADA"
+        ? "CANCELAMENTO"
+        : status === "CONFIRMADA"
+          ? "APROVACAO"
+          : "REJEICAO";
+
+    const acao =
+      status === "CANCELADA"
+        ? "cancelada"
+        : status === "CONFIRMADA"
+          ? "aprovada"
+          : "recusada";
+
+    const mensagem =
+      `Reserva de ${reserva.solicitante} ${acao}.`;
+
+    await registrarEventoNotificacao(
+      cliente,
+      id,
+      tipo,
+      mensagem
+    );
+
     await cliente.query("COMMIT");
 
     return converterReserva(atualizada.rows[0]);

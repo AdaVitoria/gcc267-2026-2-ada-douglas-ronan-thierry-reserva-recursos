@@ -1,4 +1,3 @@
-
 name: CI
 
 on:
@@ -49,9 +48,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            services/catalogo/package-lock.json
+            services/notificacao/package-lock.json
 
-      - name: Instalar dependências
+      - name: Instalar dependências Web
         id: install
         run: npm ci
 
@@ -60,9 +62,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/001-inicial.sql
 
-      - name: Lint
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/001-inicial.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/003-separacao-catalogo.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/004-outbox.sql
+
+      - name: Lint Web
         id: lint
         run: npm run lint
 
@@ -70,22 +75,69 @@ jobs:
         id: tests
         run: npm test
 
-      - name: Build
+      - name: Build Web
         id: build
         run: npm run build
+
+      - name: Instalar dependências do Catálogo
+        id: catalogo_install
+        working-directory: services/catalogo
+        run: npm ci
+
+      - name: Build Catálogo
+        id: catalogo_build
+        working-directory: services/catalogo
+        run: npm run build
+
+      - name: Validar OpenAPI Catálogo
+        id: catalogo_openapi
+        working-directory: services/catalogo
+        run: npx --yes @redocly/cli lint openapi.yaml --config redocly.yaml
+
+      - name: Instalar dependências da Notificação
+        id: notificacao_install
+        working-directory: services/notificacao
+        run: npm ci
+
+      - name: Build Notificação
+        id: notificacao_build
+        working-directory: services/notificacao
+        run: npm run build
+
+      - name: Validar OpenAPI Notificação
+        id: notificacao_openapi
+        working-directory: services/notificacao
+        run: npx --yes @redocly/cli lint openapi.yaml --config redocly.yaml
+
+      - name: Validar Docker Compose
+        id: compose
+        working-directory: .
+        run: docker compose config --quiet
 
       - name: Comentar no PR quando quebrar
         if: failure() && github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
+            const etapas = {
+              install: '${{ steps.install.outcome }}',
+              database: '${{ steps.database.outcome }}',
+              lint: '${{ steps.lint.outcome }}',
+              tests: '${{ steps.tests.outcome }}',
+              build: '${{ steps.build.outcome }}',
+              catalogo_install: '${{ steps.catalogo_install.outcome }}',
+              catalogo_build: '${{ steps.catalogo_build.outcome }}',
+              catalogo_openapi: '${{ steps.catalogo_openapi.outcome }}',
+              notificacao_install: '${{ steps.notificacao_install.outcome }}',
+              notificacao_build: '${{ steps.notificacao_build.outcome }}',
+              notificacao_openapi: '${{ steps.notificacao_openapi.outcome }}',
+              compose: '${{ steps.compose.outcome }}',
+            };
+
             const falhou =
-              '${{ steps.install.outcome }}' === 'failure' ? 'install' :
-              '${{ steps.database.outcome }}' === 'failure' ? 'database' :
-              '${{ steps.lint.outcome }}' === 'failure' ? 'lint' :
-              '${{ steps.tests.outcome }}' === 'failure' ? 'tests' :
-              '${{ steps.build.outcome }}' === 'failure' ? 'build' :
-              'configuração da CI'
+              Object.keys(etapas).find(
+                etapa => etapas[etapa] === 'failure'
+              ) ?? 'configuração da CI';
 
             const piadas = {
               install: [
@@ -98,8 +150,7 @@ jobs:
               ],
               lint: [
                 'O ESLint leu o código e pediu um tempo.',
-                'Boa notícia: o lint funciona. Má notícia: é exatamente por isso que estamos aqui.',
-                'O lint encontrou coisas. Várias coisas. Ele gostaria de conversar.',
+                'O lint encontrou coisas. Ele gostaria de conversar.',
                 'Ninguém gosta do lint até o dia em que ele estava certo.',
               ],
               tests: [
@@ -108,22 +159,42 @@ jobs:
                 'Melhor descobrir agora do que na apresentação.',
               ],
               build: [
-                'O lint passou, então o código está impecavelmente escrito — e quebrado.',
                 'Compilar era a parte fácil, diziam.',
                 'O Next tentou. De verdade. Não deu.',
-                'O build falhou, mas a intenção era excelente.',
               ],
-            }
+              catalogo_install: [
+                'O Catálogo não conseguiu organizar suas dependências.',
+              ],
+              catalogo_build: [
+                'O Catálogo encontrou um recurso indisponível: a compilação.',
+              ],
+              catalogo_openapi: [
+                'O contrato do Catálogo precisa de revisão.',
+              ],
+              notificacao_install: [
+                'As dependências da Notificação não chegaram.',
+              ],
+              notificacao_build: [
+                'Temos uma notificação: o build falhou.',
+              ],
+              notificacao_openapi: [
+                'O contrato da Notificação precisa de revisão.',
+              ],
+              compose: [
+                'Os containers não chegaram a um acordo.',
+              ],
+            };
 
             const lista = piadas[falhou] ?? [
               'Verifique os logs da execução.'
-            ]
+            ];
 
             const piada =
-              lista[Number('${{ github.run_number }}') % lista.length]
+              lista[Number('${{ github.run_number }}') % lista.length];
 
-            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}` +
-                        `/actions/runs/${context.runId}`
+            const url =
+              `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}` +
+              `/actions/runs/${context.runId}`;
 
             await github.rest.issues.createComment({
               owner: context.repo.owner,
@@ -138,4 +209,4 @@ jobs:
                 '',
                 `Commit: \`${context.sha.slice(0, 7)}\``,
               ].join('\n'),
-            })
+            });

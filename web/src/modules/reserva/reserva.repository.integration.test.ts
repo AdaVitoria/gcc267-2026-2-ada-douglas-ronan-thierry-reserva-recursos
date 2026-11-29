@@ -69,6 +69,15 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
     try {
       if (recursoId) {
         await pool.query(
+          `DELETE FROM outbox_eventos
+           WHERE agregado_id IN (
+             SELECT id FROM reservas
+             WHERE recurso_id = $1
+           )`,
+          [recursoId]
+        );
+
+        await pool.query(
           `DELETE FROM notificacoes
            WHERE reserva_id IN (
              SELECT id FROM reservas
@@ -105,15 +114,39 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
     expect(reserva.recursoId).toBe(recursoId);
   });
 
-  it("registra uma notificacao de solicitacao", async () => {
+  it("registra um evento de solicitacao no Outbox", async () => {
     const resultado = await pool.query(
-      `SELECT * FROM notificacoes
-       WHERE reserva_id = $1
-       AND tipo = 'SOLICITACAO'`,
+      `SELECT *
+       FROM outbox_eventos
+       WHERE agregado_id = $1
+         AND tipo = 'NOTIFICACAO_SOLICITADA'
+         AND payload->>'tipo' = 'SOLICITACAO'`,
       [reservaId]
     );
 
     expect(resultado.rows.length).toBe(1);
+
+    const evento = resultado.rows[0];
+
+    expect(evento.id).toBeDefined();
+    expect(evento.publicado_em).toBeNull();
+    expect(evento.tentativas).toBe(0);
+    expect(evento.payload.reservaId).toBe(Number(reservaId));
+    expect(evento.payload.tipo).toBe("SOLICITACAO");
+    expect(evento.payload.mensagem).toContain(
+      dados.solicitante
+    );
+  });
+
+  it("nao grava notificacoes diretamente no banco antigo", async () => {
+    const resultado = await pool.query(
+      `SELECT *
+       FROM notificacoes
+       WHERE reserva_id = $1`,
+      [reservaId]
+    );
+
+    expect(resultado.rows.length).toBe(0);
   });
 
   it("busca uma reserva pelo ID", async () => {
@@ -131,6 +164,20 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
       );
 
     expect(reserva.status).toBe("CONFIRMADA");
+  });
+
+  it("registra um evento de aprovacao no Outbox", async () => {
+    const resultado = await pool.query(
+      `SELECT *
+       FROM outbox_eventos
+       WHERE agregado_id = $1
+         AND tipo = 'NOTIFICACAO_SOLICITADA'
+         AND payload->>'tipo' = 'APROVACAO'`,
+      [reservaId]
+    );
+
+    expect(resultado.rows.length).toBe(1);
+    expect(resultado.rows[0].publicado_em).toBeNull();
   });
 
   it("impede a aprovacao de reservas conflitantes", async () => {
@@ -157,6 +204,18 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
     expect(reserva?.status).toBe("PENDENTE");
   });
 
+  it("nao registra evento de aprovacao em caso de conflito", async () => {
+    const resultado = await pool.query(
+      `SELECT *
+       FROM outbox_eventos
+       WHERE agregado_id = $1
+         AND payload->>'tipo' = 'APROVACAO'`,
+      [segundaReservaId]
+    );
+
+    expect(resultado.rows.length).toBe(0);
+  });
+
   it("cancela uma reserva confirmada", async () => {
     const reserva =
       await repositorio.atualizarStatusReservaNoBanco(
@@ -165,6 +224,16 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
       );
 
     expect(reserva.status).toBe("CANCELADA");
+
+    const resultado = await pool.query(
+      `SELECT *
+       FROM outbox_eventos
+       WHERE agregado_id = $1
+         AND payload->>'tipo' = 'CANCELAMENTO'`,
+      [reservaId]
+    );
+
+    expect(resultado.rows.length).toBe(1);
   });
 
   it("permite aprovar apos liberar o horario", async () => {
@@ -190,6 +259,16 @@ describe.skipIf(!urlTeste)("Integração com PostgreSQL", () => {
       );
 
     expect(reserva.status).toBe("RECUSADA");
+
+    const resultado = await pool.query(
+      `SELECT *
+       FROM outbox_eventos
+       WHERE agregado_id = $1
+         AND payload->>'tipo' = 'REJEICAO'`,
+      [nova.id]
+    );
+
+    expect(resultado.rows.length).toBe(1);
   });
 
   it("lista as reservas cadastradas", async () => {

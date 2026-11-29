@@ -6,24 +6,96 @@ Aceito — 2026-08-27
 
 ## Contexto
 
-Ao longo do semestre a equipe vai tomar decisões arquiteturais (escolha de stack, divisão de contextos, estratégia de deploy, etc.) que afetam o projeto como um todo. Sem um registro, essas decisões — e principalmente o *motivo* por trás delas — se perdem, e a equipe (ou quem entra depois) acaba repetindo discussões já resolvidas.
+Ao longo do semestre a equipe vai tomar decisões arquiteturais
+(escolha de stack, divisão de contextos, estratégia de deploy,
+etc.) que afetam o projeto como um todo. Sem um registro, essas
+decisões — e principalmente o *motivo* por trás delas — se perdem,
+e a equipe (ou quem entra depois) acaba repetindo discussões
+já resolvidas.
 
 ## Decisão
 
-A equipe vai registrar toda decisão arquitetural relevante como um ADR (Architecture Decision Record) em `docs/adr/`, numerado sequencialmente (`0001-titulo-curto.md`, `0002-...`), seguindo o formato:
+A equipe vai registrar toda decisão arquitetural relevante como
+um ADR (Architecture Decision Record) em `docs/adr/`, numerado
+sequencialmente (`0001-titulo-curto.md`, `0002-...`), seguindo
+o formato:
 
-- **Status** — proposto, aceito, rejeitado ou substituído (indicar por qual ADR), com a data.
+- **Status** — proposto, aceito, rejeitado ou substituído
+  (indicar por qual ADR), com a data.
 - **Contexto** — o problema ou a força que motivou a decisão.
 - **Decisão** — o que foi decidido.
-- **Consequências** — o que fica mais fácil e o que fica mais difícil por causa disso.
+- **Consequências** — o que fica mais fácil e o que fica mais
+  difícil por causa disso.
 
-Uma decisão é "arquitetural" quando muda a estrutura do sistema, uma dependência externa, um contrato entre contextos, ou é cara de reverter depois. Escolhas de implementação local não precisam de ADR.
+Uma decisão é "arquitetural" quando muda a estrutura do sistema,
+uma dependência externa, um contrato entre contextos, ou é cara
+de reverter depois. Escolhas de implementação local não precisam
+de ADR.
 
-O ADR entra por PR e é aceito na revisão dele, com a mesma aprovação exigida para qualquer mudança. Este documento segue o formato que institui.
+O ADR entra por PR e é aceito na revisão dele, com a mesma
+aprovação exigida para qualquer mudança. Este documento segue
+o formato que institui.
 
 ## Consequências
 
-- Toda decisão relevante fica rastreável e com o motivo documentado, reduzindo dependência de memória individual.
-- Decisões supersedidas não são apagadas: um novo ADR referencia o antigo e marca seu status como substituído.
-- Cada migração de arquitetura prevista para o semestre vira um ADR que substitui o anterior. A comparação entre os estilos fica registrada, e não apenas vivida.
-- Adiciona um pequeno custo de disciplina: antes de mudar algo estrutural, escrever o ADR.
+- Toda decisão relevante fica rastreável e com o motivo
+  documentado, reduzindo dependência de memória individual.
+- Decisões supersedidas não são apagadas: um novo ADR referencia
+  o antigo e marca seu status como substituído.
+- Cada migração de arquitetura prevista para o semestre vira
+  um ADR que substitui o anterior. A comparação entre os estilos
+  fica registrada, e não apenas vivida.
+- Adiciona um pequeno custo de disciplina: antes de mudar algo
+  estrutural, escrever o ADR.
+
+## Índice de decisões arquiteturais
+
+| ADR | Decisão | Situação |
+|---|---|---|
+| [0000](0000-registro-de-decisoes.md) | Registro de decisões arquiteturais | Aceito |
+| [0001](0001-nextjs-no-front-end.md) | Next.js no front-end | Aceito |
+| [0002](0002-monolito-modular.md) | Monólito modular | Arquitetura inicial |
+| [0003](0003-postgresql.md) | PostgreSQL | Aceito |
+| [0004](0004-docker-compose.md) | Docker Compose | Aceito |
+| [0005](0005-testes-e-ci.md) | Testes automatizados e CI | Aceito |
+| [0006](0006-extracao-de-microsservicos.md) | Extração de microsserviços | Pendente de revisão |
+| [0007](0007-rabbitmq-e-outbox.md) | RabbitMQ e Transactional Outbox | Pendente de revisão |
+| [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Pendente de revisão |
+
+## Evolução arquitetural do Reserva+
+
+### D1 — Fundação do projeto
+
+- Definição da stack tecnológica.
+- Organização do repositório.
+- Configuração da integração contínua.
+- Registro das decisões arquiteturais.
+
+### D2 — Monólito modular
+
+- Contexto de Catálogo.
+- Contexto de Reserva.
+- Contexto de Notificação.
+- Persistência com PostgreSQL.
+- Testes automatizados.
+
+### D3 — Extração de microsserviços
+
+- Microsserviço de Catálogo.
+- Microsserviço de Notificação.
+- Bancos de dados independentes.
+- Contratos OpenAPI.
+- Comunicação síncrona via REST.
+
+### D4 — Comunicação assíncrona
+
+- RabbitMQ.
+- Transactional Outbox.
+- Publicador automático de eventos.
+- Consumidor idempotente.
+- Recuperação após falhas.
+- Prevenção de notificações duplicadas.
+- 27 testes automatizados aprovados localmente.
+
+As decisões anteriores permanecem registradas para preservar
+o histórico da evolução arquitetural do projeto.

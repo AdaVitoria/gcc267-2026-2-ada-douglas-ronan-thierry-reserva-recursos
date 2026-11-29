@@ -1,0 +1,178 @@
+openapi: 3.0.3
+
+info:
+  title: Reserva+ - Serviço de Catálogo
+  description: >
+    Microsserviço responsável pela consulta dos recursos
+    institucionais disponíveis no Reserva+.
+    Nesta versão de desenvolvimento, a API não exige autenticação.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:3001
+    description: Ambiente local de desenvolvimento
+  - url: http://catalogo:3001
+    description: Rede interna do Docker Compose
+
+security: []
+
+tags:
+  - name: Saúde
+    description: Monitoramento do serviço
+  - name: Catálogo
+    description: Consulta de recursos institucionais
+
+paths:
+  /health:
+    get:
+      tags:
+        - Saúde
+      summary: Verificar a saúde do serviço
+      operationId: verificarSaude
+      responses:
+        '200':
+          description: Serviço online e banco conectado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saude'
+              example:
+                servico: catalogo
+                status: online
+                banco: conectado
+        '503':
+          description: Banco de dados indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saude'
+              example:
+                servico: catalogo
+                status: degradado
+                banco: desconectado
+
+  /recursos:
+    get:
+      tags:
+        - Catálogo
+      summary: Listar recursos institucionais
+      operationId: listarRecursos
+      responses:
+        '200':
+          description: Lista de recursos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Recurso'
+        '500':
+          description: Erro interno do serviço
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+
+  /recursos/{id}:
+    get:
+      tags:
+        - Catálogo
+      summary: Buscar recurso pelo ID
+      operationId: buscarRecursoPorId
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador do recurso
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 2147483647
+          example: 1
+      responses:
+        '200':
+          description: Recurso encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Recurso'
+        '400':
+          description: ID inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '404':
+          description: Recurso não encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '500':
+          description: Erro interno do serviço
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+
+components:
+  schemas:
+    Recurso:
+      type: object
+      required:
+        - id
+        - nome
+        - tipo
+        - setor
+        - capacidade
+        - disponivel
+      properties:
+        id:
+          type: integer
+          format: int32
+          example: 1
+        nome:
+          type: string
+          example: Laboratório de Informática
+        tipo:
+          type: string
+          example: Laboratório
+        setor:
+          type: string
+        capacidade:
+          type: string
+        disponivel:
+          type: boolean
+          example: true
+
+    Saude:
+      type: object
+      required:
+        - servico
+        - status
+        - banco
+      properties:
+        servico:
+          type: string
+          enum:
+            - catalogo
+        status:
+          type: string
+          enum:
+            - online
+            - degradado
+        banco:
+          type: string
+          enum:
+            - conectado
+            - desconectado
+
+    Erro:
+      type: object
+      required:
+        - erro
+      properties:
+        erro:
+          type: string
+          example: Recurso não encontrado.

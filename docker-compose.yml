@@ -16,11 +16,141 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
       - ./database/002-recursos.sql:/docker-entrypoint-initdb.d/002-recursos.sql:ro
+      - ./database/003-separacao-catalogo.sql:/docker-entrypoint-initdb.d/003-separacao-catalogo.sql:ro
+      - ./database/004-outbox.sql:/docker-entrypoint-initdb.d/004-outbox.sql:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reserva -d reservamais"]
       interval: 10s
       timeout: 5s
+      retries: 5
+
+  postgres-catalogo:
+    image: postgres:17
+    container_name: reservamais-postgres-catalogo
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: catalogo
+      POSTGRES_PASSWORD: catalogo_dev
+      POSTGRES_DB: reservamais_catalogo
+
+    ports:
+      - "127.0.0.1:55433:5432"
+
+    volumes:
+      - postgres_catalogo_data:/var/lib/postgresql/data
+      - ./services/catalogo/database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
+      - ./services/catalogo/database/002-recursos.sql:/docker-entrypoint-initdb.d/002-recursos.sql:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catalogo -d reservamais_catalogo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-notificacao:
+    image: postgres:17
+    container_name: reservamais-postgres-notificacao
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: notificacao
+      POSTGRES_PASSWORD: notificacao_dev
+      POSTGRES_DB: reservamais_notificacao
+
+    ports:
+      - "127.0.0.1:55434:5432"
+
+    volumes:
+      - postgres_notificacao_data:/var/lib/postgresql/data
+      - ./services/notificacao/database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
+      - ./services/notificacao/database/002-idempotencia.sql:/docker-entrypoint-initdb.d/002-idempotencia.sql:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notificacao -d reservamais_notificacao"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: reservamais-rabbitmq
+    hostname: reservamais-rabbitmq
+    restart: unless-stopped
+
+    environment:
+      RABBITMQ_DEFAULT_USER: reservamais
+      RABBITMQ_DEFAULT_PASS: reservamais_dev
+
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  catalogo:
+    build:
+      context: ./services/catalogo
+      dockerfile: Dockerfile
+
+    container_name: reservamais-catalogo
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://catalogo:catalogo_dev@postgres-catalogo:5432/reservamais_catalogo
+
+    ports:
+      - "127.0.0.1:3001:3001"
+
+    depends_on:
+      postgres-catalogo:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+
+  notificacao:
+    build:
+      context: ./services/notificacao
+      dockerfile: Dockerfile
+
+    container_name: reservamais-notificacao
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://notificacao:notificacao_dev@postgres-notificacao:5432/reservamais_notificacao
+      RABBITMQ_URL: amqp://reservamais:reservamais_dev@rabbitmq:5672
+      RABBITMQ_QUEUE: reservamais.notificacoes
+
+    ports:
+      - "127.0.0.1:3002:3002"
+
+    depends_on:
+      postgres-notificacao:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 8s
       retries: 5
 
   web:
@@ -34,6 +164,10 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://reserva:reserva_dev@postgres:5432/reservamais
+      CATALOGO_URL: http://catalogo:3001
+      NOTIFICACAO_URL: http://notificacao:3002
+      RABBITMQ_URL: amqp://reservamais:reservamais_dev@rabbitmq:5672
+      RABBITMQ_QUEUE: reservamais.notificacoes
 
     ports:
       - "127.0.0.1:3000:3000"
@@ -41,6 +175,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      catalogo:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+  postgres_catalogo_data:
+  postgres_notificacao_data:
+  rabbitmq_data:

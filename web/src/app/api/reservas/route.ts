@@ -14,8 +14,8 @@ import {
 } from "../../../modules/reserva/reserva.repository";
 
 import {
-  buscarRecursoDoBancoPorId,
-} from "../../../modules/catalogo/catalogo.repository";
+  buscarRecursoDoServicoPorId,
+} from "../../../modules/catalogo/catalogo.client";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +44,7 @@ export async function POST(request: Request) {
       !corpo ||
       !Number.isInteger(corpo.recursoId) ||
       corpo.recursoId <= 0 ||
+      corpo.recursoId > 2147483647 ||
       typeof corpo.solicitante !== "string" ||
       typeof corpo.finalidade !== "string" ||
       typeof corpo.inicio !== "string" ||
@@ -79,25 +80,47 @@ export async function POST(request: Request) {
     );
   }
 
-  try {
-    const recurso = await buscarRecursoDoBancoPorId(
-      dados.recursoId
+  const consultaCatalogo = await buscarRecursoDoServicoPorId(
+    dados.recursoId
+  )
+    .then((recurso) => ({
+      sucesso: true as const,
+      recurso,
+    }))
+    .catch((erro) => {
+      console.error("Erro ao consultar o Catálogo:", erro);
+
+      return {
+        sucesso: false as const,
+      };
+    });
+
+  if (!consultaCatalogo.sucesso) {
+    return NextResponse.json(
+      {
+        erro: "Serviço de Catálogo temporariamente indisponível.",
+      },
+      { status: 503 }
     );
+  }
 
-    if (!recurso) {
-      return NextResponse.json(
-        { erro: "Recurso não encontrado." },
-        { status: 404 }
-      );
-    }
+  const recurso = consultaCatalogo.recurso;
 
-    if (!recurso.disponivel) {
-      return NextResponse.json(
-        { erro: "Este recurso está indisponível." },
-        { status: 409 }
-      );
-    }
+  if (!recurso) {
+    return NextResponse.json(
+      { erro: "Recurso não encontrado." },
+      { status: 404 }
+    );
+  }
 
+  if (!recurso.disponivel) {
+    return NextResponse.json(
+      { erro: "Este recurso está indisponível." },
+      { status: 409 }
+    );
+  }
+
+  try {
     const reservas = await listarReservasDoBanco();
 
     if (existeConflito(dados, reservas)) {
@@ -183,7 +206,8 @@ export async function PATCH(request: Request) {
         "Já existe uma reserva confirmada nesse período." ||
       mensagem ===
         "Somente reservas pendentes podem ser aprovadas ou rejeitadas." ||
-      mensagem === "Somente reservas pendentes ou confirmadas podem ser canceladas."
+      mensagem ===
+        "Somente reservas pendentes ou confirmadas podem ser canceladas."
     ) {
       return NextResponse.json(
         { erro: mensagem },
