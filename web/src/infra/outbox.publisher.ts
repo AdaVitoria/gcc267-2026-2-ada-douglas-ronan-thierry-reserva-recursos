@@ -19,7 +19,7 @@ function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function publicarProximoEvento(
+export async function publicarProximoEvento(
   canal: amqp.ConfirmChannel
 ): Promise<boolean> {
   const cliente = await pool.connect();
