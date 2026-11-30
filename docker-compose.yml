@@ -76,6 +76,29 @@ services:
       timeout: 5s
       retries: 5
 
+  postgres-consulta:
+    image: postgres:17
+    container_name: reservamais-postgres-consulta
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: consulta
+      POSTGRES_PASSWORD: consulta_dev
+      POSTGRES_DB: reservamais_consulta
+
+    ports:
+      - "127.0.0.1:55435:5432"
+
+    volumes:
+      - postgres_consulta_data:/var/lib/postgresql/data
+      - ./services/consulta/database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U consulta -d reservamais_consulta"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   rabbitmq:
     image: rabbitmq:4-management
     container_name: reservamais-rabbitmq
@@ -156,6 +179,35 @@ services:
       timeout: 8s
       retries: 5
 
+  consulta:
+    build:
+      context: ./services/consulta
+      dockerfile: Dockerfile
+
+    container_name: reservamais-consulta
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://consulta:consulta_dev@postgres-consulta:5432/reservamais_consulta
+      RABBITMQ_URL: amqp://reservamais:reservamais_dev@rabbitmq:5672
+      RABBITMQ_QUEUE: reservamais.consulta
+
+    ports:
+      - "127.0.0.1:3003:3003"
+
+    depends_on:
+      postgres-consulta:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+
   web:
     build:
       context: ./web
@@ -169,6 +221,7 @@ services:
       DATABASE_URL: postgresql://reserva:reserva_dev@postgres:5432/reservamais
       CATALOGO_URL: http://catalogo:3001
       NOTIFICACAO_URL: http://notificacao:3002
+      CONSULTA_URL: http://consulta:3003
       RABBITMQ_URL: amqp://reservamais:reservamais_dev@rabbitmq:5672
       RABBITMQ_QUEUE: reservamais.notificacoes
       SAGA_RECOVERY_ENABLED: "true"
@@ -186,4 +239,5 @@ volumes:
   postgres_data:
   postgres_catalogo_data:
   postgres_notificacao_data:
+  postgres_consulta_data:
   rabbitmq_data:

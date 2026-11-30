@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Recurso } from "../modules/catalogo/recurso";
 import CatalogoRecursos from "../components/CatalogoRecursos";
+import PainelReservas from "../components/PainelReservas";
+import type { Painel } from "../modules/consulta/painel";
 
 
 const menu = [
@@ -20,6 +22,8 @@ export default function Home() {
   const [erro, setErro] = useState("");
   const [pendentes, setPendentes] = useState(0);
   const [confirmadas, setConfirmadas] = useState(0);
+  const [painel, setPainel] = useState<Painel | null>(null);
+  const receberPainel = useCallback((dados: Painel | null) => setPainel(dados), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,13 +55,15 @@ export default function Home() {
       titulo: "Recursos disponíveis",
       valor: carregando || erro ? "—" : recursos.filter((r) => r.disponivel).length,
     },
+    // Vêm do read model quando o serviço de Consulta está no ar;
+    // senão, da lista de reservas carregada na tela.
     {
       titulo: "Reservas pendentes",
-      valor: pendentes,
+      valor: painel ? painel.totais.pendentes : pendentes,
     },
     {
       titulo: "Reservas confirmadas",
-      valor: confirmadas,
+      valor: painel ? painel.totais.confirmadas : confirmadas,
     },
   ];
 
@@ -159,6 +165,8 @@ export default function Home() {
               </article>
             ))}
           </section>
+
+          {secao === "Visão geral" && <PainelReservas onPainel={receberPainel} />}
 
           {/* Componente do catálogo */}
           {carregando ? (

@@ -1,0 +1,266 @@
+openapi: 3.0.3
+
+info:
+  title: Reserva+ - Serviço de Consulta
+  description: >
+    Read model (CQRS) do Reserva+. Mantém uma visão das reservas
+    pronta para leitura, alimentada pelos eventos RESERVA_SOLICITADA e
+    RESERVA_STATUS_ALTERADO publicados pelo contexto de Reserva via
+    RabbitMQ. Os dados são eventualmente consistentes.
+    Nesta versão de desenvolvimento, a API não exige autenticação.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:3003
+    description: Ambiente local de desenvolvimento
+  - url: http://consulta:3003
+    description: Rede interna do Docker Compose
+
+security: []
+
+tags:
+  - name: Saúde
+    description: Monitoramento do serviço
+  - name: Consulta
+    description: Leitura do read model de reservas
+
+paths:
+  /health:
+    get:
+      tags:
+        - Saúde
+      summary: Verificar a saúde do serviço
+      operationId: verificarSaude
+      responses:
+        '200':
+          description: Serviço online e banco conectado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saude'
+        '503':
+          description: Banco de dados indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saude'
+
+  /painel:
+    get:
+      tags:
+        - Consulta
+      summary: Indicadores do painel de reservas
+      operationId: obterPainel
+      responses:
+        '200':
+          description: Indicadores calculados a partir do read model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Painel'
+        '500':
+          description: Erro interno do serviço
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+
+  /reservas:
+    get:
+      tags:
+        - Consulta
+      summary: Listar reservas do read model com filtros
+      operationId: listarReservas
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/StatusReserva'
+        - name: setor
+          in: query
+          required: false
+          schema:
+            type: string
+          example: DCC
+        - name: recursoId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+      responses:
+        '200':
+          description: Reservas encontradas, até 200
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReservaVisao'
+        '400':
+          description: Filtro inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '500':
+          description: Erro interno do serviço
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+
+components:
+  schemas:
+    StatusReserva:
+      type: string
+      enum:
+        - PENDENTE
+        - CONFIRMADA
+        - RECUSADA
+        - CANCELADA
+
+    Painel:
+      type: object
+      required:
+        - totais
+        - porSetor
+        - recursosMaisReservados
+        - eventosProcessados
+        - atualizadoEm
+      properties:
+        totais:
+          type: object
+          required:
+            - total
+            - pendentes
+            - confirmadas
+            - recusadas
+            - canceladas
+          properties:
+            total:
+              type: integer
+            pendentes:
+              type: integer
+            confirmadas:
+              type: integer
+            recusadas:
+              type: integer
+            canceladas:
+              type: integer
+        porSetor:
+          type: array
+          items:
+            type: object
+            required:
+              - setor
+              - total
+              - pendentes
+              - confirmadas
+            properties:
+              setor:
+                type: string
+              total:
+                type: integer
+              pendentes:
+                type: integer
+              confirmadas:
+                type: integer
+        recursosMaisReservados:
+          type: array
+          items:
+            type: object
+            required:
+              - recursoId
+              - nome
+              - confirmadas
+            properties:
+              recursoId:
+                type: integer
+              nome:
+                type: string
+              confirmadas:
+                type: integer
+        eventosProcessados:
+          type: integer
+        atualizadoEm:
+          type: string
+          format: date-time
+          nullable: true
+
+    ReservaVisao:
+      type: object
+      required:
+        - reservaId
+        - recursoId
+        - status
+        - atualizadaEm
+      properties:
+        reservaId:
+          type: integer
+        recursoId:
+          type: integer
+        recursoNome:
+          type: string
+          nullable: true
+        recursoTipo:
+          type: string
+          nullable: true
+        recursoSetor:
+          type: string
+          nullable: true
+        solicitante:
+          type: string
+          nullable: true
+        finalidade:
+          type: string
+          nullable: true
+        inicio:
+          type: string
+          format: date-time
+          nullable: true
+        fim:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/StatusReserva'
+        motivo:
+          type: string
+          nullable: true
+        atualizadaEm:
+          type: string
+          format: date-time
+
+    Saude:
+      type: object
+      required:
+        - servico
+        - status
+        - banco
+      properties:
+        servico:
+          type: string
+          enum:
+            - consulta
+        status:
+          type: string
+          enum:
+            - online
+            - degradado
+        banco:
+          type: string
+          enum:
+            - conectado
+            - desconectado
+
+    Erro:
+      type: object
+      required:
+        - erro
+      properties:
+        erro:
+          type: string
+          example: Status inválido.
