@@ -10,13 +10,19 @@ import {
 import {
   listarReservasDoBanco,
   criarReservaNoBanco,
-  atualizarStatusReservaNoBanco,
 } from "../../../modules/reserva/reserva.repository";
 
 import {
   buscarRecursoDoServicoPorId,
+  ErroCatalogo,
 } from "../../../modules/catalogo/catalogo.client";
 
+import {
+  aprovarReservaComSaga,
+  encerrarReservaComSaga,
+} from "../../../modules/reserva/saga.orchestrator";
+
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -184,15 +190,31 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const reserva = await atualizarStatusReservaNoBanco(
-      id,
-      status
-    );
+    const reserva =
+      status === "CONFIRMADA"
+        ? await aprovarReservaComSaga(id)
+        : await encerrarReservaComSaga(id, status);
 
     return NextResponse.json(reserva);
   } catch (erro) {
     const mensagem =
       erro instanceof Error ? erro.message : "";
+
+    if (erro instanceof ErroCatalogo) {
+      if (erro.status === 404 || erro.status === 409) {
+        return NextResponse.json(
+          { erro: mensagem },
+          { status: erro.status }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          erro: "Não foi possível concluir a operação no Catálogo.",
+        },
+        { status: 503 }
+      );
+    }
 
     if (mensagem === "Reserva não encontrada.") {
       return NextResponse.json(
@@ -207,7 +229,11 @@ export async function PATCH(request: Request) {
       mensagem ===
         "Somente reservas pendentes podem ser aprovadas ou rejeitadas." ||
       mensagem ===
-        "Somente reservas pendentes ou confirmadas podem ser canceladas."
+        "Somente reservas pendentes podem ser aprovadas." ||
+      mensagem ===
+        "Somente reservas pendentes ou confirmadas podem ser canceladas." ||
+      mensagem ===
+        "Esta reserva está sendo processada. Tente novamente."
     ) {
       return NextResponse.json(
         { erro: mensagem },

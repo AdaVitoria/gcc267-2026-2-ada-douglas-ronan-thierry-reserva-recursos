@@ -2,6 +2,7 @@ import { Pool } from "pg";
 
 const globalForPg = globalThis as unknown as {
   pgPool: Pool | undefined;
+  pgSagaPool: Pool | undefined;
 };
 
 export const pool =
@@ -13,6 +14,14 @@ export const pool =
     connectionTimeoutMillis: 5000,
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPg.pgPool = pool;
-}
+export const sagaPool =
+  globalForPg.pgSagaPool ??
+  new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 2,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 5000,
+  });
+
+globalForPg.pgPool = pool;
+globalForPg.pgSagaPool = sagaPool;

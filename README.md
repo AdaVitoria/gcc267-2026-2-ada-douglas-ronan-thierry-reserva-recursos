@@ -26,6 +26,8 @@ solicitações de reserva.
 - Persistência de eventos com Transactional Outbox.
 - Consumidor idempotente para prevenção de notificações duplicadas.
 - Recuperação automática após indisponibilidade do RabbitMQ.
+- SAGA orquestrada para aprovação e compensação de reservas.
+- Bloqueio idempotente de recursos e recuperação automática de compensações.
 - Endpoints de verificação da saúde dos serviços.
 
 ## Arquitetura
@@ -37,7 +39,7 @@ Atualmente, o sistema está organizado em três contextos:
 
 | Contexto | Responsabilidade |
 | --- | --- |
-| Catálogo | Consulta de recursos, disponibilidade e setores responsáveis. |
+| Catálogo | Consulta de recursos, disponibilidade, setores responsáveis e bloqueios. |
 | Reserva | Solicitações, validações e gerenciamento do ciclo de vida das reservas. |
 | Notificação | Processamento e consulta de avisos relacionados às reservas. |
 
@@ -57,6 +59,9 @@ flowchart TD
     W -->|REST| N[Microsserviço Notificação]
 
     C --> BC[(PostgreSQL Catálogo)]
+    R --> S[Orquestrador SAGA]
+    S -->|REST: bloquear e liberar| C
+    S -->|Estado da SAGA| BR
     R --> BR[(PostgreSQL Reserva)]
     R -->|Mesma transação| O[Transactional Outbox]
 
@@ -115,7 +120,8 @@ OpenAPI 3.0.3.
 │   ├── 001-inicial.sql
 │   ├── 002-recursos.sql
 │   ├── 003-separacao-catalogo.sql
-│   └── 004-outbox.sql
+│   ├── 004-outbox.sql
+│   └── 005-saga.sql
 ├── docs/
 │   ├── adr/
 │   ├── equipe.md
@@ -239,6 +245,15 @@ ser aplicadas explicitamente.
 A migração de ambientes antigos também exige a transferência
 dos dados históricos para os bancos dos microsserviços.
 
+Para atualizar volumes existentes da D4 para a D5, aplique as
+migrações abaixo na pasta raiz, usando PowerShell:
+
+```powershell
+Get-Content .\database\005-saga.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais
+Get-Content .\services\catalogo\database\003-bloqueios.sql -Raw | docker compose exec -T postgres-catalogo psql -v ON_ERROR_STOP=1 -U catalogo -d reservamais_catalogo
+Get-Content .\services\catalogo\database\004-compensacoes.sql -Raw | docker compose exec -T postgres-catalogo psql -v ON_ERROR_STOP=1 -U catalogo -d reservamais_catalogo
+```
+
 ## API
 
 ### Aplicação Web
@@ -260,6 +275,9 @@ dos dados históricos para os bancos dos microsserviços.
 | GET | /health | Verificar a saúde do serviço. |
 | GET | /recursos | Listar recursos. |
 | GET | /recursos/:id | Consultar um recurso pelo ID. |
+| POST | /bloqueios | Criar bloqueio idempotente. |
+| GET | /bloqueios/:sagaId | Consultar bloqueio da SAGA. |
+| DELETE | /bloqueios/:sagaId | Liberar bloqueio e registrar compensação. |
 
 Contrato:
 
@@ -348,13 +366,48 @@ INSERT ... ON CONFLICT (evento_id) DO NOTHING
 Essa estratégia impede que a entrega repetida de um mesmo
 evento gere notificações duplicadas.
 
+## SAGA orquestrada
+
+O contexto de Reserva coordena a aprovação distribuída. O Catálogo
+mantém os bloqueios em seu próprio banco de dados.
+
+```mermaid
+flowchart TD
+    A[INICIADA] --> B[Solicitar bloqueio ao Catálogo]
+    B -->|Sucesso| C[RECURSO_BLOQUEADO]
+    C --> D[Confirmar reserva e registrar Outbox]
+    D -->|Transação local concluída| E[CONCLUIDA]
+    B -->|Falha| F[COMPENSANDO]
+    D -->|Falha sem confirmação local| F
+    E -->|Cancelamento| F
+    F -->|Liberação confirmada| G[COMPENSADA]
+    F -->|Falha de comunicação| H[FALHA_COMPENSACAO]
+    H -->|Recuperação automática| F
+```
+
+A confirmação da reserva, o evento de aprovação no Outbox e a
+conclusão da SAGA são persistidos na mesma transação local.
+Se a aprovação falhar após o bloqueio, a compensação solicita a
+liberação do recurso e a reserva permanece pendente.
+
+As tabelas `sagas_reserva`, `bloqueios` e `bloqueios_compensados`
+preservam o estado das operações. O identificador da SAGA permite
+repetir bloqueios e liberações de forma idempotente, sem reativar
+bloqueios já compensados.
+
+O recuperador automático, habilitado no Docker Compose por
+`SAGA_RECOVERY_ENABLED=true`, verifica operações pendentes em ciclos
+com intervalo de 10 segundos. Uma falha na entrega de notificações
+é tratada pelo Outbox, sem desfazer uma reserva confirmada.
+
 ## Testes e integração contínua
 
-A versão atual possui 27 testes automatizados aprovados
+A versão atual possui 30 testes automatizados aprovados
 localmente:
 
 - 15 testes unitários.
-- 12 testes de integração com PostgreSQL.
+- 12 testes de integração do repositório com PostgreSQL.
+- 3 testes de integração da SAGA com PostgreSQL e mocks do Catálogo.
 
 Os testes verificam:
 
@@ -365,6 +418,7 @@ Os testes verificam:
 - Persistência de eventos no Outbox.
 - Ausência de gravação direta de novas notificações no banco antigo.
 - Ausência de evento de aprovação quando existe conflito.
+- Conclusão da SAGA, compensação após bloqueio e recuperação de falhas.
 
 ### Executar os testes localmente
 
@@ -389,6 +443,8 @@ Get-Content .\database\001-inicial.sql -Raw | docker compose exec -T postgres ps
 Get-Content .\database\003-separacao-catalogo.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
 
 Get-Content .\database\004-outbox.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
+
+Get-Content .\database\005-saga.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
 ```
 
 Configure a conexão com o banco de testes:
@@ -408,8 +464,8 @@ npm --prefix web run build
 Resultado esperado:
 
 ```text
-Test Files  2 passed (2)
-Tests       27 passed (27)
+Test Files  3 passed (3)
+Tests       30 passed (30)
 ```
 
 Sem a variável TEST_DATABASE_URL, os testes de integração
@@ -523,6 +579,42 @@ Não execute esse procedimento em ambiente de produção.
 Os cenários de recuperação e idempotência foram validados
 manualmente no ambiente local.
 
+### Cenário 3 — Falha de compensação da SAGA
+
+Em ambiente de desenvolvimento, crie e aprove uma reserva de teste.
+Mantenha a página aberta e interrompa o Catálogo:
+
+```bash
+docker compose stop catalogo
+```
+
+Cancele a reserva pela interface sem recarregar a página. Consulte
+os estados, substituindo ID_TESTE pelo ID numérico da reserva:
+
+```bash
+docker compose exec -T postgres psql -U reserva -d reservamais -c "SELECT s.reserva_id, s.status AS saga, r.status AS reserva, s.tentativas FROM sagas_reserva s JOIN reservas r ON r.id = s.reserva_id WHERE r.id = ID_TESTE;"
+```
+
+A reserva deve estar CANCELADA e a SAGA em FALHA_COMPENSACAO
+(ou temporariamente COMPENSANDO durante uma tentativa).
+
+Restabeleça o serviço:
+
+```bash
+docker compose start catalogo
+```
+
+Aguarde a recuperação e repita a consulta anterior. Confira também
+se o bloqueio foi liberado:
+
+```bash
+docker compose exec -T postgres-catalogo psql -U catalogo -d reservamais_catalogo -c "SELECT reserva_id, status, liberado_em FROM bloqueios WHERE reserva_id = ID_TESTE;"
+```
+
+Na validação local, a reserva 15 permaneceu CANCELADA, a SAGA
+passou de FALHA_COMPENSACAO para COMPENSADA e o bloqueio ficou
+LIBERADO. A recuperação ocorreu sem alterações manuais nos bancos.
+
 ## Evolução do projeto
 
 | Entrega | Objetivo | Situação técnica |
@@ -531,7 +623,7 @@ manualmente no ambiente local.
 | D2 | Monólito modular | Implementado |
 | D3 | Extração de microsserviços | Validado localmente |
 | D4 | Outbox e consumidor idempotente | Validado localmente |
-| D5 | SAGA | Planejado |
+| D5 | SAGA | Validado localmente |
 | D6 | CQRS e Event Sourcing | Planejado |
 | D7 | Circuit Breaker e rastreamento | Planejado |
 | D8 | Deploy e testes de caos | Planejado |
@@ -550,6 +642,8 @@ das entregas pela disciplina.
 - [ADR 0007 — RabbitMQ e Outbox](docs/adr/0007-rabbitmq-e-outbox.md)
 - [ADR 0008 — Consumidor idempotente](docs/adr/0008-consumidor-idempotente.md)
 
+- [ADR 0009 — SAGA orquestrada](docs/adr/0009-saga-orquestrada.md)
+
 ## Limitações atuais
 
 - Ambiente destinado ao desenvolvimento e demonstração acadêmica.
@@ -560,7 +654,12 @@ das entregas pela disciplina.
 - Ausência de limite de tentativas para falhas persistentes
   no consumidor.
 - Testes de falha do RabbitMQ ainda não automatizados na CI.
-- Nova configuração da CI pendente de validação no GitHub.
+- Recuperação da SAGA com intervalo fixo e mensagens de erro acumuladas.
+- Reservas confirmadas antes da SAGA não possuem bloqueios históricos
+  no Catálogo; a validação local de conflitos permanece ativa.
+- Testes automatizados da SAGA simulam a comunicação com o Catálogo;
+  a falha real foi validada manualmente.
+- Nova configuração da CI da D5 pendente de validação no GitHub.
 
 ## Licença
 

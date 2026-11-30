@@ -1,3 +1,4 @@
+
 # 0000 — Registro de decisões arquiteturais (ADR)
 
 ## Status
@@ -61,6 +62,7 @@ o formato que institui.
 | [0006](0006-extracao-de-microsservicos.md) | Extração de microsserviços | Pendente de revisão |
 | [0007](0007-rabbitmq-e-outbox.md) | RabbitMQ e Transactional Outbox | Pendente de revisão |
 | [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Pendente de revisão |
+| [0009](0009-saga-orquestrada.md) | SAGA orquestrada para aprovação de reservas | Pendente de revisão |
 
 ## Evolução arquitetural do Reserva+
 
@@ -96,6 +98,21 @@ o formato que institui.
 - Recuperação após falhas.
 - Prevenção de notificações duplicadas.
 - 27 testes automatizados aprovados localmente.
+
+### D5 — Transações distribuídas com SAGA
+
+- SAGA com orquestração centralizada no contexto de Reserva.
+- Persistência dos estados da SAGA no PostgreSQL.
+- Bloqueio de recursos no microsserviço de Catálogo.
+- Operações de bloqueio e liberação idempotentes.
+- Compensação de operações parcialmente concluídas.
+- Recuperação automática de SAGAs pendentes.
+- Integração entre SAGA e Transactional Outbox.
+- Simulação de indisponibilidade do Catálogo.
+- Validação da recuperação após falhas de comunicação.
+- Atualização do contrato OpenAPI do Catálogo.
+- Inclusão da migration da SAGA na integração contínua.
+- 30 testes automatizados aprovados localmente.
 
 As decisões anteriores permanecem registradas para preservar
 o histórico da evolução arquitetural do projeto.

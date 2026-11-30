@@ -18,6 +18,7 @@ services:
       - ./database/002-recursos.sql:/docker-entrypoint-initdb.d/002-recursos.sql:ro
       - ./database/003-separacao-catalogo.sql:/docker-entrypoint-initdb.d/003-separacao-catalogo.sql:ro
       - ./database/004-outbox.sql:/docker-entrypoint-initdb.d/004-outbox.sql:ro
+      - ./database/005-saga.sql:/docker-entrypoint-initdb.d/005-saga.sql:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reserva -d reservamais"]
@@ -42,6 +43,8 @@ services:
       - postgres_catalogo_data:/var/lib/postgresql/data
       - ./services/catalogo/database/001-inicial.sql:/docker-entrypoint-initdb.d/001-inicial.sql:ro
       - ./services/catalogo/database/002-recursos.sql:/docker-entrypoint-initdb.d/002-recursos.sql:ro
+      - ./services/catalogo/database/003-bloqueios.sql:/docker-entrypoint-initdb.d/003-bloqueios.sql:ro
+      - ./services/catalogo/database/004-compensacoes.sql:/docker-entrypoint-initdb.d/004-compensacoes.sql:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U catalogo -d reservamais_catalogo"]
@@ -168,6 +171,7 @@ services:
       NOTIFICACAO_URL: http://notificacao:3002
       RABBITMQ_URL: amqp://reservamais:reservamais_dev@rabbitmq:5672
       RABBITMQ_QUEUE: reservamais.notificacoes
+      SAGA_RECOVERY_ENABLED: "true"
 
     ports:
       - "127.0.0.1:3000:3000"

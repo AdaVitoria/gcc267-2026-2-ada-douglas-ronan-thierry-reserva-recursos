@@ -1,5 +1,6 @@
 import { registrarEventoNotificacao } from "../../infra/outbox.repository";
 import { pool } from "../../infra/database";
+import { atualizarStatusSaga } from "./saga.repository";
 import type { NovaReserva, Reserva } from "./reserva";
 
 const camposReserva = `
@@ -120,7 +121,8 @@ export async function criarReservaNoBanco(
 
 export async function atualizarStatusReservaNoBanco(
   id: string,
-  status: "CONFIRMADA" | "RECUSADA" | "CANCELADA"
+  status: "CONFIRMADA" | "RECUSADA" | "CANCELADA",
+  sagaId?: string
 ): Promise<Reserva> {
   const cliente = await pool.connect();
 
@@ -144,6 +146,49 @@ export async function atualizarStatusReservaNoBanco(
 
     if (!reserva) {
       throw new Error("Reserva não encontrada.");
+    }
+
+    if (sagaId && status !== "CONFIRMADA") {
+      throw new Error(
+        "A conclusão da SAGA exige a confirmação da reserva."
+      );
+    }
+
+    if (sagaId) {
+      const saga = await cliente.query<{
+        status: string;
+      }>(
+        `
+          SELECT status
+          FROM sagas_reserva
+          WHERE id = $1
+            AND reserva_id = $2
+          FOR UPDATE
+        `,
+        [sagaId, id]
+      );
+
+      if (!saga.rows[0]) {
+        throw new Error(
+          "SAGA não encontrada para esta reserva."
+        );
+      }
+
+      if (
+        saga.rows[0].status === "CONCLUIDA" &&
+        reserva.status === "CONFIRMADA"
+      ) {
+        await cliente.query("COMMIT");
+        return converterReserva(reserva);
+      }
+
+      if (
+        saga.rows[0].status !== "RECURSO_BLOQUEADO"
+      ) {
+        throw new Error(
+          "A SAGA ainda não possui um bloqueio confirmado."
+        );
+      }
     }
 
     if (status === "CANCELADA") {
@@ -226,6 +271,16 @@ export async function atualizarStatusReservaNoBanco(
       tipo,
       mensagem
     );
+
+    if (sagaId) {
+      await atualizarStatusSaga(
+        sagaId,
+        "RECURSO_BLOQUEADO",
+        "CONCLUIDA",
+        null,
+        cliente
+      );
+    }
 
     await cliente.query("COMMIT");
 
