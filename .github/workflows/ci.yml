@@ -36,6 +36,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: 1
       TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/reservamais_test
+      NOTIFICACAO_TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/notificacao_test
 
     defaults:
       run:
@@ -67,6 +68,10 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/003-separacao-catalogo.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/004-outbox.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/005-saga.sql
+
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE notificacao_test;"
+          psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/001-inicial.sql
+          psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/002-idempotencia.sql
 
       - name: Lint Web
         id: lint
@@ -105,6 +110,13 @@ jobs:
         working-directory: services/notificacao
         run: npm run build
 
+      - name: Testes da Notificação
+        id: notificacao_tests
+        working-directory: services/notificacao
+        env:
+          TEST_DATABASE_URL: ${{ env.NOTIFICACAO_TEST_DATABASE_URL }}
+        run: npm test
+
       - name: Validar OpenAPI Notificação
         id: notificacao_openapi
         working-directory: services/notificacao
@@ -131,6 +143,7 @@ jobs:
               catalogo_openapi: '${{ steps.catalogo_openapi.outcome }}',
               notificacao_install: '${{ steps.notificacao_install.outcome }}',
               notificacao_build: '${{ steps.notificacao_build.outcome }}',
+              notificacao_tests: '${{ steps.notificacao_tests.outcome }}',
               notificacao_openapi: '${{ steps.notificacao_openapi.outcome }}',
               compose: '${{ steps.compose.outcome }}',
             };
@@ -177,6 +190,9 @@ jobs:
               ],
               notificacao_build: [
                 'Temos uma notificação: o build falhou.',
+              ],
+              notificacao_tests: [
+                'O consumidor recebeu a mesma mensagem duas vezes e não soube lidar.',
               ],
               notificacao_openapi: [
                 'O contrato da Notificação precisa de revisão.',
