@@ -1,15 +1,5 @@
 import { pool } from "./database";
-import type { TipoNotificacao } from "./notificacao";
-
-export interface EventoNotificacao {
-  id: string;
-  tipo: "NOTIFICACAO_SOLICITADA";
-  payload: {
-    reservaId: number;
-    tipo: TipoNotificacao;
-    mensagem: string;
-  };
-}
+import type { EventoNotificacao } from "./evento";
 
 export async function processarEventoNotificacao(
   evento: EventoNotificacao

@@ -1,9 +1,7 @@
 import amqp from "amqplib";
 
-import {
-  processarEventoNotificacao,
-  type EventoNotificacao,
-} from "./evento.repository";
+import { processarEventoNotificacao } from "./evento.repository";
+import { eventoValido } from "./evento";
 
 const RABBITMQ_URL =
   process.env.RABBITMQ_URL ??
@@ -12,38 +10,6 @@ const RABBITMQ_URL =
 const FILA =
   process.env.RABBITMQ_QUEUE ??
   "reservamais.notificacoes";
-
-const TIPOS_VALIDOS = [
-  "SOLICITACAO",
-  "APROVACAO",
-  "REJEICAO",
-  "CANCELAMENTO",
-];
-
-function eventoValido(
-  valor: unknown
-): valor is EventoNotificacao {
-  if (!valor || typeof valor !== "object") {
-    return false;
-  }
-
-  const evento = valor as EventoNotificacao;
-
-  return (
-    typeof evento.id === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      evento.id
-    ) &&
-    evento.tipo === "NOTIFICACAO_SOLICITADA" &&
-    !!evento.payload &&
-    Number.isInteger(evento.payload.reservaId) &&
-    evento.payload.reservaId > 0 &&
-    evento.payload.reservaId <= 2147483647 &&
-    TIPOS_VALIDOS.includes(evento.payload.tipo) &&
-    typeof evento.payload.mensagem === "string" &&
-    evento.payload.mensagem.trim().length > 0
-  );
-}
 
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
