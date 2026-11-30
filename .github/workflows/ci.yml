@@ -37,6 +37,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: 1
       TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/reservamais_test
       NOTIFICACAO_TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/notificacao_test
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     defaults:
       run:
@@ -44,6 +45,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # O SonarCloud usa o histórico completo para atribuir problemas novos.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -79,7 +83,7 @@ jobs:
 
       - name: Testes automatizados
         id: tests
-        run: npm test
+        run: npm run test:coverage
 
       - name: Build Web
         id: build
@@ -115,7 +119,7 @@ jobs:
         working-directory: services/notificacao
         env:
           TEST_DATABASE_URL: ${{ env.NOTIFICACAO_TEST_DATABASE_URL }}
-        run: npm test
+        run: npm run test:coverage
 
       - name: Validar OpenAPI Notificação
         id: notificacao_openapi
@@ -126,6 +130,15 @@ jobs:
         id: compose
         working-directory: .
         run: docker compose config --quiet
+
+      # Executa somente quando o segredo SONAR_TOKEN estiver configurado
+      # no repositório (Settings > Secrets and variables > Actions).
+      - name: Análise SonarCloud
+        id: sonar
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
 
       - name: Comentar no PR quando quebrar
         if: failure() && github.event_name == 'pull_request'
@@ -146,6 +159,7 @@ jobs:
               notificacao_tests: '${{ steps.notificacao_tests.outcome }}',
               notificacao_openapi: '${{ steps.notificacao_openapi.outcome }}',
               compose: '${{ steps.compose.outcome }}',
+              sonar: '${{ steps.sonar.outcome }}',
             };
 
             const falhou =
@@ -199,6 +213,9 @@ jobs:
               ],
               compose: [
                 'Os containers não chegaram a um acordo.',
+              ],
+              sonar: [
+                'O SonarCloud encontrou algo que merece uma segunda olhada.',
               ],
             };
 

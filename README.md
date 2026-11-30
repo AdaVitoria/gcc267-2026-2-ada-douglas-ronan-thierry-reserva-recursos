@@ -106,6 +106,7 @@ OpenAPI 3.0.3.
 - Redocly CLI
 - Docker e Docker Compose
 - Vitest
+- SonarCloud
 - ESLint
 - GitHub Actions
 
@@ -519,6 +520,9 @@ A integração contínua está configurada para realizar:
 - Validação dos contratos OpenAPI.
 - Validação da configuração Docker Compose.
 - Comentários automáticos em PRs quando houver falhas.
+- Análise de qualidade e cobertura no SonarCloud, configurada em
+  [sonar-project.properties](sonar-project.properties). A etapa só é
+  executada quando o segredo `SONAR_TOKEN` está cadastrado no repositório.
 
 ## Testes de recuperação e idempotência
 
