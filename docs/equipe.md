@@ -7,10 +7,10 @@
 
 | Nome | Papel | GitHub |
 |---|---|---|
-| Ronan Gustavo Carletto | [ dev ] | [@carlettoronan] |
-| Douglas Gabriel da Costa Alves | [ dev ] | [@Kirikazu22] |
-| Thierry Jacinto Gomes | [ dev ] | [@thierrygomes] |
-| Ada Vitória Pereira Ferreira | [Product Owner/ dev] | [@AdaVitoria] |
+| Ronan Gustavo Carletto | Desenvolvimento | [@carlettoronan](https://github.com/carlettoronan) |
+| Douglas Gabriel da Costa Alves | Desenvolvimento | [@Kirikazu22](https://github.com/Kirikazu22) |
+| Thierry Jacinto Gomes | Desenvolvimento | [@thierrygomes](https://github.com/thierrygomes) |
+| Ada Vitória Pereira Ferreira | Product Owner e desenvolvimento | [@AdaVitoria](https://github.com/AdaVitoria) |
 
 ## Como a equipe vai se organizar
 

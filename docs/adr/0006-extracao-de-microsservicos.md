@@ -2,7 +2,8 @@
 
 ## Status
 
-Aceito — 2026-11-29.
+Proposto — 2026-11-29. Passa a aceito com a aprovação
+do PR do Desafio 4, conforme o [ADR 0000](0000-registro-de-decisoes.md).
 
 ## Contexto
 

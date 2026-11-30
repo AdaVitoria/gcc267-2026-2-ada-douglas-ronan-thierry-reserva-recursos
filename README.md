@@ -402,12 +402,17 @@ com intervalo de 10 segundos. Uma falha na entrega de notificações
 
 ## Testes e integração contínua
 
-A versão atual possui 30 testes automatizados aprovados
-localmente:
+A versão atual possui 44 testes automatizados, executados
+localmente e na CI:
 
-- 15 testes unitários.
-- 12 testes de integração do repositório com PostgreSQL.
-- 3 testes de integração da SAGA com PostgreSQL e mocks do Catálogo.
+| Onde | Testes | O que provam |
+| --- | --- | --- |
+| Web — regras de negócio | 15 unitários | Validações e conflitos de horário. |
+| Web — repositório de reservas | 12 de integração | Ciclo da reserva e gravação do evento no Outbox na mesma transação. |
+| Web — publicador do Outbox | 3 de integração | O evento só é marcado como publicado após a confirmação do broker; sem confirmação, continua pendente e é republicado depois. |
+| Web — SAGA de aprovação | 3 de integração | Conclusão da SAGA, compensação após bloqueio e recuperação de falhas. |
+| Notificação — validação de eventos | 7 unitários | Mensagens malformadas são rejeitadas. |
+| Notificação — consumidor idempotente | 4 de integração | A reentrega do mesmo evento, inclusive simultânea, gera uma única notificação. |
 
 Os testes verificam:
 
@@ -419,6 +424,8 @@ Os testes verificam:
 - Ausência de gravação direta de novas notificações no banco antigo.
 - Ausência de evento de aprovação quando existe conflito.
 - Conclusão da SAGA, compensação após bloqueio e recuperação de falhas.
+- Publicação confirmada e republicação após falha do broker.
+- Idempotência do consumidor de notificações.
 
 ### Executar os testes localmente
 
@@ -427,49 +434,68 @@ na pasta raiz do projeto:
 
 ```bash
 npm --prefix web ci
+npm --prefix services/notificacao ci
 ```
 
-Crie um banco exclusivo de testes, caso ainda não exista:
+Crie os bancos exclusivos de testes, caso ainda não existam:
 
 ```bash
 docker compose exec -T postgres psql -U reserva -d postgres -c "CREATE DATABASE reservamais_test;"
+docker compose exec -T postgres psql -U reserva -d postgres -c "CREATE DATABASE notificacao_test;"
 ```
 
-No PowerShell, aplique as migrações:
-
-```powershell
-Get-Content .\database\001-inicial.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
-
-Get-Content .\database\003-separacao-catalogo.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
-
-Get-Content .\database\004-outbox.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
-
-Get-Content .\database\005-saga.sql -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
-```
-
-Configure a conexão com o banco de testes:
-
-```powershell
-$env:TEST_DATABASE_URL="postgresql://reserva:reserva_dev@127.0.0.1:55432/reservamais_test"
-```
-
-Execute:
+Aplique as migrações no Linux, macOS ou Git Bash:
 
 ```bash
+for f in 001-inicial 003-separacao-catalogo 004-outbox 005-saga; do
+  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test < database/$f.sql
+done
+
+for f in services/notificacao/database/*.sql; do
+  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d notificacao_test < $f
+done
+```
+
+Ou no PowerShell:
+
+```powershell
+foreach ($f in "001-inicial", "003-separacao-catalogo", "004-outbox", "005-saga") {
+  Get-Content ".\database\$f.sql" -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
+}
+
+Get-ChildItem .\services\notificacao\database\*.sql | ForEach-Object {
+  Get-Content $_.FullName -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d notificacao_test
+}
+```
+
+Execute os testes da aplicação Web:
+
+```bash
+export TEST_DATABASE_URL="postgresql://reserva:reserva_dev@127.0.0.1:55432/reservamais_test"
 npm --prefix web run lint
 npm --prefix web test
 npm --prefix web run build
 ```
 
+E os testes do microsserviço de Notificação:
+
+```bash
+export TEST_DATABASE_URL="postgresql://reserva:reserva_dev@127.0.0.1:55432/notificacao_test"
+npm --prefix services/notificacao test
+```
+
+No PowerShell, troque `export VARIAVEL="valor"` por
+`$env:VARIAVEL="valor"`.
+
 Resultado esperado:
 
 ```text
-Test Files  3 passed (3)
-Tests       30 passed (30)
+Web:         Tests  33 passed (33)
+Notificação: Tests  11 passed (11)
 ```
 
 Sem a variável TEST_DATABASE_URL, os testes de integração
-podem ser ignorados.
+são ignorados.
 
 Nunca utilize o banco principal para executar testes
 de integração.
@@ -483,10 +509,10 @@ O workflow está disponível em:
 A integração contínua está configurada para realizar:
 
 - Instalação de dependências.
-- Preparação do banco de testes.
+- Preparação dos bancos de testes.
 - Aplicação das migrações SQL.
 - Verificação com ESLint.
-- Execução dos testes automatizados.
+- Execução dos testes automatizados da Web e da Notificação.
 - Build da aplicação Web.
 - Build do microsserviço Catálogo.
 - Build do microsserviço Notificação.
@@ -621,8 +647,8 @@ LIBERADO. A recuperação ocorreu sem alterações manuais nos bancos.
 | --- | --- | --- |
 | D1 | Fundação do projeto | Implementado |
 | D2 | Monólito modular | Implementado |
-| D3 | Extração de microsserviços | Validado localmente |
-| D4 | Outbox e consumidor idempotente | Validado localmente |
+| D3 | Extração de microsserviços | Implementado |
+| D4 | Outbox e consumidor idempotente | Implementado, com testes na CI |
 | D5 | SAGA | Validado localmente |
 | D6 | CQRS e Event Sourcing | Planejado |
 | D7 | Circuit Breaker e rastreamento | Planejado |
@@ -653,7 +679,11 @@ das entregas pela disciplina.
 - Ausência de política automatizada de retenção do Outbox.
 - Ausência de limite de tentativas para falhas persistentes
   no consumidor.
-- Testes de falha do RabbitMQ ainda não automatizados na CI.
+- Falha do RabbitMQ testada na CI com canal simulado; o cenário
+  com o broker real ainda é validado manualmente.
+- O banco da Reserva ainda mantém as tabelas legadas `recursos`
+  e `notificacoes` da fase de monólito, usadas apenas pelos testes;
+  a remoção fica para uma migração futura.
 - Recuperação da SAGA com intervalo fixo e mensagens de erro acumuladas.
 - Reservas confirmadas antes da SAGA não possuem bloqueios históricos
   no Catálogo; a validação local de conflitos permanece ativa.
