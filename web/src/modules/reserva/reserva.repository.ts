@@ -1,4 +1,9 @@
-import { registrarEventoNotificacao } from "../../infra/outbox.repository";
+import {
+  registrarEventoNotificacao,
+  registrarReservaSolicitada,
+  registrarStatusAlterado,
+  type RecursoResumo,
+} from "../../infra/outbox.repository";
 import { pool } from "../../infra/database";
 import { atualizarStatusSaga } from "./saga.repository";
 import type { NovaReserva, Reserva } from "./reserva";
@@ -67,7 +72,8 @@ export async function buscarReservaDoBancoPorId(
 }
 
 export async function criarReservaNoBanco(
-  dados: NovaReserva
+  dados: NovaReserva,
+  recurso: RecursoResumo = { id: dados.recursoId }
 ): Promise<Reserva> {
   const cliente = await pool.connect();
 
@@ -107,6 +113,9 @@ export async function criarReservaNoBanco(
       "SOLICITACAO",
       mensagem
     );
+
+    // Alimenta o read model (CQRS) do serviço de Consulta.
+    await registrarReservaSolicitada(cliente, reserva, recurso);
 
     await cliente.query("COMMIT");
 
@@ -272,6 +281,15 @@ export async function atualizarStatusReservaNoBanco(
       mensagem
     );
 
+    const reservaAtualizada = converterReserva(atualizada.rows[0]);
+
+    // Alimenta o read model (CQRS) do serviço de Consulta.
+    await registrarStatusAlterado(
+      cliente,
+      reservaAtualizada,
+      reserva.status
+    );
+
     if (sagaId) {
       await atualizarStatusSaga(
         sagaId,
@@ -284,7 +302,7 @@ export async function atualizarStatusReservaNoBanco(
 
     await cliente.query("COMMIT");
 
-    return converterReserva(atualizada.rows[0]);
+    return reservaAtualizada;
   } catch (erro) {
     await cliente.query("ROLLBACK");
     throw erro;
