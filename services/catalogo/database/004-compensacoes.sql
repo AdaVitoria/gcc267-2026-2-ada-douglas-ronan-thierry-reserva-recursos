@@ -1,0 +1,8 @@
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS bloqueios_compensados (
+  saga_id UUID PRIMARY KEY,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+COMMIT;

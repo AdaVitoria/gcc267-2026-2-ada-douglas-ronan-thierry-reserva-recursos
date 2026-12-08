@@ -1,0 +1,218 @@
+openapi: 3.0.3
+
+info:
+  title: Reserva+ - Serviço de Notificação
+  version: 1.0.0
+  description: API responsável pelas notificações das reservas institucionais.
+
+servers:
+  - url: http://localhost:3002
+    description: Ambiente local
+  - url: http://notificacao:3002
+    description: Rede interna do Docker Compose
+
+security: []
+
+tags:
+  - name: Health
+    description: Monitoramento do serviço
+  - name: Notificações
+    description: Gerenciamento de notificações
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Verificar a saúde do serviço
+      operationId: verificarSaude
+      responses:
+        '200':
+          description: Serviço e banco disponíveis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Banco de dados indisponível
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /notificacoes:
+    get:
+      tags:
+        - Notificações
+      summary: Listar notificações
+      operationId: listarNotificacoes
+      responses:
+        '200':
+          description: Lista de notificações
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notificacao'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+
+    post:
+      tags:
+        - Notificações
+      summary: Registrar uma notificação
+      operationId: registrarNotificacao
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NovaNotificacao'
+      responses:
+        '201':
+          description: Notificação registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notificacao'
+        '400':
+          $ref: '#/components/responses/DadosInvalidos'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+
+    patch:
+      tags:
+        - Notificações
+      summary: Marcar notificação como lida
+      operationId: marcarComoLida
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+              properties:
+                id:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                  example: 1
+      responses:
+        '200':
+          description: Notificação atualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - sucesso
+                properties:
+                  sucesso:
+                    type: boolean
+                    example: true
+        '400':
+          $ref: '#/components/responses/DadosInvalidos'
+        '404':
+          description: Notificação não encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+        '500':
+          $ref: '#/components/responses/ErroInterno'
+
+components:
+  schemas:
+    Health:
+      type: object
+      required:
+        - servico
+        - status
+        - banco
+      properties:
+        servico:
+          type: string
+          example: notificacao
+        status:
+          type: string
+          enum:
+            - online
+            - degradado
+        banco:
+          type: string
+          enum:
+            - conectado
+            - desconectado
+
+    TipoNotificacao:
+      type: string
+      enum:
+        - SOLICITACAO
+        - APROVACAO
+        - REJEICAO
+        - CANCELAMENTO
+
+    NovaNotificacao:
+      type: object
+      required:
+        - reservaId
+        - tipo
+        - mensagem
+      properties:
+        reservaId:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          example: 1
+        tipo:
+          $ref: '#/components/schemas/TipoNotificacao'
+        mensagem:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          example: Sua reserva foi confirmada.
+
+    Notificacao:
+      allOf:
+        - $ref: '#/components/schemas/NovaNotificacao'
+        - type: object
+          required:
+            - id
+            - lida
+            - criadaEm
+          properties:
+            id:
+              type: integer
+              example: 1
+            lida:
+              type: boolean
+              example: false
+            criadaEm:
+              type: string
+              format: date-time
+
+    Erro:
+      type: object
+      required:
+        - erro
+      properties:
+        erro:
+          type: string
+
+  responses:
+    DadosInvalidos:
+      description: Dados enviados são inválidos
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+
+    ErroInterno:
+      description: Erro interno do serviço
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'

@@ -9,7 +9,7 @@
 |---|---|---|
 | Ronan Gustavo Carletto | [ dev ] | [@carlettoronan] |
 | Douglas Gabriel da Costa Alves | [ dev ] | [@Kirikazu22] |
-| Thierry Jacinto Gomes | [ dev ] | [@usuario] |
+| Thierry Jacinto Gomes | [ dev ] | [@thierrygomes] |
 | Ada Vitória Pereira Ferreira | [Product Owner/ dev] | [@AdaVitoria] |
 
 ## Como a equipe vai se organizar
