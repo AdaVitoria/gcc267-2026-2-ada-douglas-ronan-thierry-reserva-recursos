@@ -1,4 +1,6 @@
 import express from "express";
+
+import { log, middlewareDeCorrelacao } from "./observabilidade";
 import { verificarBanco } from "./database";
 import {
   listarRecursosDoBanco,
@@ -15,6 +17,7 @@ const app = express();
 const porta = Number(process.env.PORT ?? 3001);
 
 app.use(express.json());
+app.use(middlewareDeCorrelacao);
 
 function uuidValido(valor: unknown): valor is string {
   return (
@@ -57,7 +60,7 @@ app.get("/recursos", async (_req, res) => {
     const recursos = await listarRecursosDoBanco();
     res.json(recursos);
   } catch (erro) {
-    console.error("Erro ao consultar recursos:", erro);
+    log.erro("Erro ao consultar recursos", erro);
 
     res.status(500).json({
       erro: "Não foi possível consultar os recursos.",
@@ -87,7 +90,7 @@ app.get("/recursos/:id", async (req, res) => {
 
     res.json(recurso);
   } catch (erro) {
-    console.error("Erro ao buscar recurso:", erro);
+    log.erro("Erro ao buscar recurso", erro);
 
     res.status(500).json({
       erro: "Não foi possível consultar o recurso.",
@@ -108,7 +111,7 @@ app.get("/recursos/:id/bloqueios", async (req, res) => {
   try {
     res.json(await listarBloqueiosAtivosDoRecurso(id));
   } catch (erro) {
-    console.error("Erro ao listar bloqueios:", erro);
+    log.erro("Erro ao listar bloqueios", erro);
 
     res.status(500).json({
       erro: "Não foi possível consultar os bloqueios.",
@@ -180,7 +183,7 @@ app.post("/bloqueios", async (req, res) => {
       return;
     }
 
-    console.error("Erro ao criar bloqueio:", erro);
+    log.erro("Erro ao criar bloqueio", erro);
 
     res.status(500).json({
       erro: "Não foi possível bloquear o recurso.",
@@ -210,7 +213,7 @@ app.get("/bloqueios/:sagaId", async (req, res) => {
 
     res.json(bloqueio);
   } catch (erro) {
-    console.error("Erro ao consultar bloqueio:", erro);
+    log.erro("Erro ao consultar bloqueio", erro);
 
     res.status(500).json({
       erro: "Não foi possível consultar o bloqueio.",
@@ -237,7 +240,7 @@ app.delete("/bloqueios/:sagaId", async (req, res) => {
       bloqueioEncontrado: liberado,
     });
   } catch (erro) {
-    console.error("Erro ao liberar bloqueio:", erro);
+    log.erro("Erro ao liberar bloqueio", erro);
 
     res.status(500).json({
       erro: "Não foi possível liberar o bloqueio.",
@@ -246,7 +249,5 @@ app.delete("/bloqueios/:sagaId", async (req, res) => {
 });
 
 app.listen(porta, process.env.HOST ?? "127.0.0.1", () => {
-  console.log(
-    `Serviço de Catálogo executando na porta ${porta}`
-  );
+  log.info(`Serviço de Catálogo executando na porta ${porta}`);
 });

@@ -4,18 +4,20 @@ import {
   listarNotificacoesDoServico,
   marcarComoLidaNoServico,
 } from "@/modules/notificacao/notificacao.client";
+import { log } from "@/infra/log";
+import { comCorrelacao } from "@/infra/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = comCorrelacao(async () => {
   try {
     const notificacoes =
       await listarNotificacoesDoServico();
 
     return NextResponse.json(notificacoes);
   } catch (erro) {
-    console.error("Erro ao listar notificações:", erro);
+    log.erro("Erro ao listar notificações", erro);
 
     return NextResponse.json(
       {
@@ -24,9 +26,9 @@ export async function GET() {
       { status: 503 }
     );
   }
-}
+});
 
-export async function PATCH(request: Request) {
+export const PATCH = comCorrelacao(async (request: Request) => {
   const dados = await request.json().catch(() => null);
   const id = dados?.id;
 
@@ -55,7 +57,7 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({ sucesso: true });
   } catch (erro) {
-    console.error("Erro ao atualizar notificação:", erro);
+    log.erro("Erro ao atualizar notificação", erro);
 
     return NextResponse.json(
       {
@@ -64,4 +66,4 @@ export async function PATCH(request: Request) {
       { status: 503 }
     );
   }
-}
+});

@@ -14,7 +14,7 @@ recriar() {
 }
 
 recriar reservamais_test
-for f in 001-inicial 003-separacao-catalogo 004-outbox 005-saga; do
+for f in 001-inicial 003-separacao-catalogo 004-outbox 005-saga 006-correlacao; do
   psql_reserva -d reservamais_test < "database/$f.sql"
 done
 

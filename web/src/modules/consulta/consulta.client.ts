@@ -1,3 +1,4 @@
+import { chamarServico } from "../../infra/http-resiliente";
 import type { Painel } from "./painel";
 
 function obterUrlConsulta(): string {
@@ -8,10 +9,10 @@ function obterUrlConsulta(): string {
 }
 
 export async function obterPainelDoServico(): Promise<Painel> {
-  const resposta = await fetch(`${obterUrlConsulta()}/painel`, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(5000),
-  });
+  const resposta = await chamarServico(
+    "consulta",
+    `${obterUrlConsulta()}/painel`
+  );
 
   if (!resposta.ok) {
     throw new Error(

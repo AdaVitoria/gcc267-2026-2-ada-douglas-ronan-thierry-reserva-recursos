@@ -1,5 +1,7 @@
 import type { PoolClient } from "pg";
 
+import { obterCorrelationId } from "./correlacao";
+
 import type {
   TipoNotificacao,
 } from "../modules/notificacao/notificacao";
@@ -34,10 +36,16 @@ export async function registrarEvento(
     `INSERT INTO outbox_eventos (
       tipo,
       agregado_id,
-      payload
+      payload,
+      correlation_id
     )
-    VALUES ($1, $2, $3::jsonb)`,
-    [tipo, agregadoId, JSON.stringify(payload)]
+    VALUES ($1, $2, $3::jsonb, $4)`,
+    [
+      tipo,
+      agregadoId,
+      JSON.stringify(payload),
+      obterCorrelationId() ?? null,
+    ]
   );
 }
 

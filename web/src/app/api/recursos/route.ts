@@ -1,16 +1,24 @@
 import { NextResponse } from "next/server";
-import { listarRecursosDoServico } from "../../../modules/catalogo/catalogo.client";
+
+import { listarRecursosComFallback } from "../../../modules/catalogo/catalogo.client";
+import { log } from "../../../infra/log";
+import { comCorrelacao } from "../../../infra/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = comCorrelacao(async () => {
   try {
-    const recursos = await listarRecursosDoServico();
+    const { recursos, degradadoDesde } = await listarRecursosComFallback();
 
-    return NextResponse.json(recursos);
+    // Com o Catálogo fora, a lista vem da última cópia e a tela avisa.
+    return NextResponse.json(recursos, {
+      headers: degradadoDesde
+        ? { "x-reservamais-degradado": degradadoDesde }
+        : undefined,
+    });
   } catch (erro) {
-    console.error("Erro ao consultar serviço de Catálogo:", erro);
+    log.erro("Erro ao consultar serviço de Catálogo", erro);
 
     return NextResponse.json(
       {
@@ -21,4 +29,4 @@ export async function GET() {
       }
     );
   }
-}
+});

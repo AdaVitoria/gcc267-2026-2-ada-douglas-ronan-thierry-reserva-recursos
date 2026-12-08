@@ -122,9 +122,11 @@ o estado COMPENSADA e o bloqueio passou para LIBERADO,
 sem intervenção manual nos bancos de dados.
 
 Os testes automatizados de integração da SAGA usam
-PostgreSQL real e substituem a comunicação com o Catálogo:
-aprovação, falha depois do bloqueio e recuperação de uma
-compensação que falhou.
+PostgreSQL real e substituem a comunicação com o Catálogo.
+São sete cenários: aprovação, falha depois do bloqueio,
+Catálogo fora do ar no bloqueio, falha da própria compensação
+com recuperação automática, recuperação após cancelamento,
+recusa sem SAGA e registro do correlation-id.
 
 No Catálogo, oito testes cobrem o repositório de bloqueios,
 incluindo a idempotência por SAGA e a recusa de um bloqueio

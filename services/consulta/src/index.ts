@@ -1,5 +1,7 @@
 import express from "express";
 
+import { log, middlewareDeCorrelacao } from "./observabilidade";
+
 import { verificarBanco } from "./database";
 import { iniciarConsumidor } from "./consumidor";
 import { listarReservas, obterPainel } from "./consulta.repository";
@@ -16,6 +18,7 @@ const STATUS: StatusReserva[] = [
 ];
 
 app.use(express.json());
+app.use(middlewareDeCorrelacao);
 
 app.get("/health", async (_req, res) => {
   const bancoOnline = await verificarBanco();
@@ -31,7 +34,7 @@ app.get("/painel", async (_req, res) => {
   try {
     res.json(await obterPainel());
   } catch (erro) {
-    console.error("Erro ao montar o painel:", erro);
+    log.erro("Erro ao montar o painel", erro);
 
     res.status(500).json({
       erro: "Não foi possível montar o painel.",
@@ -70,7 +73,7 @@ app.get("/reservas", async (req, res) => {
       })
     );
   } catch (erro) {
-    console.error("Erro ao listar reservas:", erro);
+    log.erro("Erro ao listar reservas", erro);
 
     res.status(500).json({
       erro: "Não foi possível listar as reservas.",
@@ -79,12 +82,9 @@ app.get("/reservas", async (req, res) => {
 });
 
 app.listen(porta, process.env.HOST ?? "127.0.0.1", () => {
-  console.log(`Serviço de Consulta executando na porta ${porta}`);
+  log.info(`Serviço de Consulta executando na porta ${porta}`);
 
   void iniciarConsumidor().catch((erro) => {
-    console.error(
-      "Falha inesperada no consumidor RabbitMQ:",
-      erro
-    );
+    log.erro("Falha inesperada no consumidor RabbitMQ", erro);
   });
 });

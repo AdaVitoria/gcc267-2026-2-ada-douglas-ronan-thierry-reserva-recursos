@@ -1,6 +1,7 @@
 import amqp from "amqplib";
 import { pool } from "./database";
 import { declararTopologia, EXCHANGE } from "./mensageria";
+import { log } from "./log";
 
 const RABBITMQ_URL =
   process.env.RABBITMQ_URL ??
@@ -10,6 +11,7 @@ interface EventoOutbox {
   id: string;
   tipo: string;
   payload: unknown;
+  correlationId: string | null;
 }
 
 function aguardar(ms: number): Promise<void> {
@@ -27,7 +29,7 @@ export async function publicarProximoEvento(
     await cliente.query("BEGIN");
 
     const resultado = await cliente.query<EventoOutbox>(`
-      SELECT id, tipo, payload
+      SELECT id, tipo, payload, correlation_id AS "correlationId"
       FROM outbox_eventos
       WHERE publicado_em IS NULL
       ORDER BY criado_em, id
@@ -45,12 +47,20 @@ export async function publicarProximoEvento(
     canal.publish(
       EXCHANGE,
       evento.tipo,
-      Buffer.from(JSON.stringify(evento)),
+      Buffer.from(
+        JSON.stringify({
+          id: evento.id,
+          tipo: evento.tipo,
+          payload: evento.payload,
+        })
+      ),
       {
         persistent: true,
         contentType: "application/json",
         messageId: evento.id,
         type: evento.tipo,
+        // Leva o correlation-id da requisição original aos consumidores.
+        correlationId: evento.correlationId ?? undefined,
       }
     );
 
@@ -69,9 +79,11 @@ export async function publicarProximoEvento(
 
     await cliente.query("COMMIT");
 
-    console.log(
-      `[Outbox] Evento publicado: ${evento.id}`
-    );
+    log.info("Evento publicado", {
+      correlationId: evento.correlationId,
+      eventoId: evento.id,
+      tipo: evento.tipo,
+    });
 
     return true;
   } catch (erro) {
@@ -113,7 +125,7 @@ export async function iniciarPublicadorOutbox(): Promise<void> {
       let conectado = true;
 
       conexao.on("error", (erro) => {
-        console.error("[Outbox] Erro de conexão:", erro);
+        log.erro("Outbox: erro de conexão com o RabbitMQ", erro);
       });
 
       conexao.on("close", () => {
@@ -123,7 +135,7 @@ export async function iniciarPublicadorOutbox(): Promise<void> {
       const canal = await conexao.createConfirmChannel();
 
       canal.on("error", (erro) => {
-        console.error("[Outbox] Erro no canal:", erro);
+        log.erro("Outbox: erro no canal do RabbitMQ", erro);
       });
 
       canal.on("close", () => {
@@ -132,7 +144,7 @@ export async function iniciarPublicadorOutbox(): Promise<void> {
 
       await declararTopologia(canal);
 
-      console.log("[Outbox] Publicador conectado ao RabbitMQ.");
+      log.info("Publicador do Outbox conectado ao RabbitMQ");
 
       while (conectado) {
         const publicado = await publicarProximoEvento(canal);
@@ -142,14 +154,14 @@ export async function iniciarPublicadorOutbox(): Promise<void> {
         }
       }
     } catch (erro) {
-      console.error("[Outbox] Falha na publicação:", erro);
+      log.erro("Outbox: falha na publicação", erro);
     } finally {
       if (conexao) {
         await conexao.close().catch(() => {});
       }
     }
 
-    console.log("[Outbox] Reconectando em 5 segundos...");
+    log.aviso("Outbox: reconectando ao RabbitMQ em 5 segundos");
 
     await aguardar(5000);
   }

@@ -20,6 +20,7 @@ export default function Home() {
   const [recursos, setRecursos] = useState<Recurso[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
+  const [catalogoDegradadoDesde, setCatalogoDegradadoDesde] = useState<string | null>(null);
   const [pendentes, setPendentes] = useState(0);
   const [confirmadas, setConfirmadas] = useState(0);
   const [painel, setPainel] = useState<Painel | null>(null);
@@ -35,7 +36,11 @@ export default function Home() {
         if (!resposta.ok) throw new Error("Falha ao consultar recursos.");
         const dados = await resposta.json();
         if (!Array.isArray(dados)) throw new Error("Resposta inválida.");
-        if (!controller.signal.aborted) setRecursos(dados);
+        if (!controller.signal.aborted) {
+          setRecursos(dados);
+          // O BFF marca a resposta quando o Catálogo está fora e a lista é a última cópia.
+          setCatalogoDegradadoDesde(resposta.headers.get("x-reservamais-degradado"));
+        }
       } catch {
         if (!controller.signal.aborted) setErro("Não foi possível carregar os recursos. Verifique o banco de dados e recarregue a página.");
       } finally {
@@ -165,6 +170,13 @@ export default function Home() {
               </article>
             ))}
           </section>
+
+          {catalogoDegradadoDesde && (
+            <p role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              O Catálogo está indisponível. Exibindo a lista de recursos de{" "}
+              {new Date(catalogoDegradadoDesde).toLocaleTimeString("pt-BR")}. Novas reservas e aprovações voltam a funcionar quando ele retornar.
+            </p>
+          )}
 
           {secao === "Visão geral" && <PainelReservas onPainel={receberPainel} />}
 

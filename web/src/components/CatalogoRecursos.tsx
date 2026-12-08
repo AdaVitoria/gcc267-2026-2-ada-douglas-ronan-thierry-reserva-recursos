@@ -93,7 +93,15 @@ export default function CatalogoRecursos({ secao, todosRecursos, onReservasChang
         body: JSON.stringify({ id, status }),
       });
       const resultado = await resposta.json();
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível atualizar a reserva.");
+      if (!resposta.ok) {
+        // A SAGA pode recusar a reserva automaticamente: reflete o novo status na lista.
+        if (resultado.reserva) {
+          const atualizadas = reservas.map((r) => r.id === id ? resultado.reserva as Reserva : r);
+          setReservas(atualizadas);
+          onReservasChange(atualizadas);
+        }
+        throw new Error(resultado.erro || "Não foi possível atualizar a reserva.");
+      }
       const atualizadas = reservas.map((r) => r.id === id ? resultado as Reserva : r);
       setReservas(atualizadas);
       onReservasChange(atualizadas);

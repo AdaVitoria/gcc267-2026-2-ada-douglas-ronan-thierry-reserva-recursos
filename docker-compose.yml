@@ -19,6 +19,7 @@ services:
       - ./database/003-separacao-catalogo.sql:/docker-entrypoint-initdb.d/003-separacao-catalogo.sql:ro
       - ./database/004-outbox.sql:/docker-entrypoint-initdb.d/004-outbox.sql:ro
       - ./database/005-saga.sql:/docker-entrypoint-initdb.d/005-saga.sql:ro
+      - ./database/006-correlacao.sql:/docker-entrypoint-initdb.d/006-correlacao.sql:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reserva -d reservamais"]

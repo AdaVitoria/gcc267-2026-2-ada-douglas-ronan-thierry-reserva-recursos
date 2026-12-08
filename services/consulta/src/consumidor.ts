@@ -2,6 +2,7 @@ import amqp from "amqplib";
 
 import { aplicarEvento } from "./projecao.repository";
 import { eventoValido } from "./evento";
+import { executarComCorrelacao, log } from "./observabilidade";
 
 const RABBITMQ_URL =
   process.env.RABBITMQ_URL ??
@@ -22,6 +23,52 @@ function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function processarMensagem(
+  canal: amqp.Channel,
+  mensagem: amqp.ConsumeMessage
+): Promise<void> {
+  let evento: unknown;
+
+  try {
+    evento = JSON.parse(mensagem.content.toString("utf8"));
+  } catch {
+    log.erro("Mensagem com JSON inválido enviada para a fila de inválidos");
+    canal.nack(mensagem, false, false);
+    return;
+  }
+
+  if (!eventoValido(evento)) {
+    log.erro("Evento inválido enviado para a fila de inválidos", undefined, {
+      messageId: mensagem.properties.messageId,
+    });
+    canal.nack(mensagem, false, false);
+    return;
+  }
+
+  try {
+    const registrado = await aplicarEvento(evento);
+
+    canal.ack(mensagem);
+
+    log.info(
+      registrado ? "Evento processado" : "Evento duplicado ignorado",
+      { eventoId: evento.id, tipo: evento.tipo }
+    );
+  } catch (erro) {
+    log.erro("Falha no processamento; a mensagem volta para a fila", erro, {
+      eventoId: evento.id,
+    });
+
+    await aguardar(5000);
+
+    try {
+      canal.nack(mensagem, false, true);
+    } catch {
+      // A mensagem será reenviada se o canal fechar.
+    }
+  }
+}
+
 export async function iniciarConsumidor(): Promise<void> {
   while (true) {
     let conexao:
@@ -36,13 +83,13 @@ export async function iniciarConsumidor(): Promise<void> {
       });
 
       conexao.on("error", (erro) => {
-        console.error("[RabbitMQ] Erro de conexão:", erro);
+        log.erro("Erro de conexão com o RabbitMQ", erro);
       });
 
       const canal = await conexao.createChannel();
 
       canal.on("error", (erro) => {
-        console.error("[RabbitMQ] Erro no canal:", erro);
+        log.erro("Erro no canal do RabbitMQ", erro);
       });
 
       const canalEncerrado = new Promise<void>((resolve) => {
@@ -81,67 +128,28 @@ export async function iniciarConsumidor(): Promise<void> {
             return;
           }
 
-          let evento: unknown;
-
-          try {
-            evento = JSON.parse(
-              mensagem.content.toString("utf8")
-            );
-          } catch {
-            console.error("[RabbitMQ] JSON inválido.");
-            canal.nack(mensagem, false, false);
-            return;
-          }
-
-          if (!eventoValido(evento)) {
-            console.error("[RabbitMQ] Evento inválido.");
-            canal.nack(mensagem, false, false);
-            return;
-          }
-
-          try {
-            const registrado =
-              await aplicarEvento(evento);
-
-            canal.ack(mensagem);
-
-            console.log(
-              registrado
-                ? `[RabbitMQ] Evento processado: ${evento.id}`
-                : `[RabbitMQ] Evento duplicado ignorado: ${evento.id}`
-            );
-          } catch (erro) {
-            console.error(
-              "[RabbitMQ] Falha no processamento:",
-              erro
-            );
-
-            await aguardar(5000);
-
-            try {
-              canal.nack(mensagem, false, true);
-            } catch {
-              // A mensagem será reenviada se o canal fechar.
-            }
-          }
+          // Os logs do processamento carregam o correlation-id da
+          // requisição que gerou o evento, recebido nas propriedades AMQP.
+          await executarComCorrelacao(
+            mensagem.properties.correlationId,
+            () => processarMensagem(canal, mensagem)
+          );
         },
         { noAck: false }
       );
 
-      console.log(
-        `[RabbitMQ] Consumidor conectado à fila ${FILA}`
-      );
+      log.info(`Consumidor conectado à fila ${FILA}`);
 
       await Promise.race([encerrada, canalEncerrado]);
     } catch (erro) {
-      console.error("[RabbitMQ] Falha na conexão:", erro);
+      log.erro("Falha na conexão com o RabbitMQ", erro);
     } finally {
       if (conexao) {
         await conexao.close().catch(() => {});
       }
     }
 
-    console.log("[RabbitMQ] Reconectando em 5 segundos...");
+    log.aviso("Reconectando ao RabbitMQ em 5 segundos");
 
     await aguardar(5000);
   }

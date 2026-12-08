@@ -64,6 +64,7 @@ o formato que institui.
 | [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Proposto — em revisão no PR do Desafio 4 |
 | [0009](0009-saga-orquestrada.md) | SAGA orquestrada para aprovação de reservas | Proposto — em revisão no PR do Desafio 5 |
 | [0010](0010-read-model-cqrs.md) | Read model (CQRS) alimentado por eventos | Proposto — em revisão no PR do Desafio 6 |
+| [0011](0011-resiliencia-e-rastreamento.md) | Circuit breaker, retentativas e correlation-id | Proposto — em revisão no PR do Desafio 7 |
 
 ## Evolução arquitetural do Reserva+
 
@@ -123,6 +124,12 @@ o formato que institui.
 - Exchange topic com uma fila por serviço consumidor.
 - Projeção idempotente e tolerante à ordem dos eventos.
 - Reconstrução do read model por replay do Outbox.
+
+### D7 — Resiliência e observabilidade
+
+- Circuit breaker por dependência, timeout e retentativas.
+- Degradação com a última lista de recursos.
+- Correlation-id do HTTP ao RabbitMQ e logs em JSON.
 
 As decisões anteriores permanecem registradas para preservar
 o histórico da evolução arquitetural do projeto.
