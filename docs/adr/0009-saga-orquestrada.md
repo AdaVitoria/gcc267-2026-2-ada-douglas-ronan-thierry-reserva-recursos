@@ -3,7 +3,8 @@
 
 ## Status
 
-Aceito — 2026-11-29.
+Proposto — 2026-11-29. Passa a aceito com a aprovação
+do PR do Desafio 5, conforme o [ADR 0000](0000-registro-de-decisoes.md).
 
 ## Contexto
 
@@ -64,6 +65,23 @@ Foram adicionadas as seguintes tabelas:
 
 Cada contexto mantém seus dados no respectivo banco.
 
+### Por que orquestrada e não coreografada
+
+- O fluxo tem só dois participantes e começa com uma decisão humana
+  (o aprovador). Um orquestrador deixa a sequência explícita em um
+  único arquivo
+  ([saga.orchestrator.ts](../../web/src/modules/reserva/saga.orchestrator.ts)),
+  fácil de ler, testar e explicar.
+- O aprovador precisa de uma resposta imediata: aprovada, recusada
+  por conflito ou Catálogo indisponível. Na coreografia, o resultado
+  chegaria depois, por evento.
+- Os testes substituem o cliente do Catálogo e forçam cada falha
+  diretamente no orquestrador.
+
+O custo é o acoplamento: o contexto de Reserva conhece a API do
+Catálogo. Ele é aceitável porque essa dependência já existia na
+criação da reserva.
+
 ## Consequências
 
 ### Positivas
@@ -103,11 +121,14 @@ Após o restabelecimento do Catálogo, a SAGA atingiu
 o estado COMPENSADA e o bloqueio passou para LIBERADO,
 sem intervenção manual nos bancos de dados.
 
-Também foram adicionados três testes automatizados
-de integração da SAGA, utilizando PostgreSQL real
-e mocks da comunicação com o Catálogo.
+Os testes automatizados de integração da SAGA usam
+PostgreSQL real e substituem a comunicação com o Catálogo:
+aprovação, falha depois do bloqueio e recuperação de uma
+compensação que falhou.
 
-O projeto totalizou 30 testes automatizados aprovados.
+No Catálogo, oito testes cobrem o repositório de bloqueios,
+incluindo a idempotência por SAGA e a recusa de um bloqueio
+atrasado que chega depois da compensação.
 
 ## Limitações atuais
 

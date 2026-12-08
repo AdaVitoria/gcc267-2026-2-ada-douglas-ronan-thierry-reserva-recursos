@@ -76,6 +76,11 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/004-outbox.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/005-saga.sql
 
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE catalogo_test;"
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/001-inicial.sql
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/003-bloqueios.sql
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/004-compensacoes.sql
+
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE notificacao_test;"
           psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/001-inicial.sql
           psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/002-idempotencia.sql
@@ -104,6 +109,13 @@ jobs:
         id: catalogo_build
         working-directory: services/catalogo
         run: npm run build
+
+      - name: Testes do Catálogo
+        id: catalogo_tests
+        working-directory: services/catalogo
+        env:
+          TEST_DATABASE_URL: ${{ env.CATALOGO_TEST_DATABASE_URL }}
+        run: npm run test:coverage
 
       - name: Validar OpenAPI Catálogo
         id: catalogo_openapi
@@ -181,6 +193,7 @@ jobs:
               build: '${{ steps.build.outcome }}',
               catalogo_install: '${{ steps.catalogo_install.outcome }}',
               catalogo_build: '${{ steps.catalogo_build.outcome }}',
+              catalogo_tests: '${{ steps.catalogo_tests.outcome }}',
               catalogo_openapi: '${{ steps.catalogo_openapi.outcome }}',
               notificacao_install: '${{ steps.notificacao_install.outcome }}',
               notificacao_build: '${{ steps.notificacao_build.outcome }}',
@@ -227,6 +240,9 @@ jobs:
               ],
               catalogo_build: [
                 'O Catálogo encontrou um recurso indisponível: a compilação.',
+              ],
+              catalogo_tests: [
+                'Dois bloqueios no mesmo horário. O Catálogo não aprovou.',
               ],
               catalogo_openapi: [
                 'O contrato do Catálogo precisa de revisão.',
