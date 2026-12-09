@@ -59,9 +59,9 @@ o formato que institui.
 | [0003](0003-postgresql.md) | PostgreSQL | Aceito |
 | [0004](0004-docker-compose.md) | Docker Compose | Aceito |
 | [0005](0005-testes-e-ci.md) | Testes automatizados e CI | Aceito |
-| [0006](0006-extracao-de-microsservicos.md) | Extração de microsserviços | Pendente de revisão |
-| [0007](0007-rabbitmq-e-outbox.md) | RabbitMQ e Transactional Outbox | Pendente de revisão |
-| [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Pendente de revisão |
+| [0006](0006-extracao-de-microsservicos.md) | Extração de microsserviços | Proposto — em revisão no PR do Desafio 4 |
+| [0007](0007-rabbitmq-e-outbox.md) | RabbitMQ e Transactional Outbox | Proposto — em revisão no PR do Desafio 4 |
+| [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Proposto — em revisão no PR do Desafio 4 |
 | [0009](0009-saga-orquestrada.md) | SAGA orquestrada para aprovação de reservas | Pendente de revisão |
 
 ## Evolução arquitetural do Reserva+
@@ -97,7 +97,8 @@ o formato que institui.
 - Consumidor idempotente.
 - Recuperação após falhas.
 - Prevenção de notificações duplicadas.
-- 27 testes automatizados aprovados localmente.
+- 41 testes automatizados executados na CI, incluindo os que provam
+  o Outbox e a idempotência do consumidor.
 
 ### D5 — Transações distribuídas com SAGA
 
