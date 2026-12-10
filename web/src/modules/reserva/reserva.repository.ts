@@ -128,10 +128,22 @@ export async function criarReservaNoBanco(
   }
 }
 
+export interface OpcoesAtualizacaoStatus {
+  /** Motivo acrescentado à notificação. */
+  motivo?: string;
+
+  /**
+   * SAGA de aprovação que está confirmando a reserva. A confirmação só
+   * acontece se a SAGA já bloqueou o recurso, e a SAGA é concluída na
+   * mesma transação da reserva e do evento no Outbox.
+   */
+  sagaId?: string;
+}
+
 export async function atualizarStatusReservaNoBanco(
   id: string,
   status: "CONFIRMADA" | "RECUSADA" | "CANCELADA",
-  sagaId?: string
+  opcoes: OpcoesAtualizacaoStatus = {}
 ): Promise<Reserva> {
   const cliente = await pool.connect();
 
@@ -156,6 +168,8 @@ export async function atualizarStatusReservaNoBanco(
     if (!reserva) {
       throw new Error("Reserva não encontrada.");
     }
+
+    const { sagaId } = opcoes;
 
     if (sagaId && status !== "CONFIRMADA") {
       throw new Error(
@@ -183,6 +197,7 @@ export async function atualizarStatusReservaNoBanco(
         );
       }
 
+      // Repetição de uma SAGA já concluída: nada a fazer.
       if (
         saga.rows[0].status === "CONCLUIDA" &&
         reserva.status === "CONFIRMADA"
@@ -271,8 +286,9 @@ export async function atualizarStatusReservaNoBanco(
           ? "aprovada"
           : "recusada";
 
-    const mensagem =
-      `Reserva de ${reserva.solicitante} ${acao}.`;
+    const mensagem = opcoes.motivo
+      ? `Reserva de ${reserva.solicitante} ${acao}: ${opcoes.motivo}`
+      : `Reserva de ${reserva.solicitante} ${acao}.`;
 
     await registrarEventoNotificacao(
       cliente,
@@ -283,11 +299,11 @@ export async function atualizarStatusReservaNoBanco(
 
     const reservaAtualizada = converterReserva(atualizada.rows[0]);
 
-    // Alimenta o read model (CQRS) do serviço de Consulta.
     await registrarStatusAlterado(
       cliente,
       reservaAtualizada,
-      reserva.status
+      reserva.status,
+      opcoes.motivo
     );
 
     if (sagaId) {

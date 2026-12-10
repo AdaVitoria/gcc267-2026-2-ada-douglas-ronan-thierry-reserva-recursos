@@ -302,4 +302,120 @@ describe.skipIf(!urlTeste)("Integracao da SAGA", () => {
 
     expect(estadoFinal?.status).toBe("CANCELADA");
   });
+
+  /** Cria uma reserva pendente em um dia exclusivo do teste. */
+  async function criarPendenteNoDia(dia: number) {
+    return repositorio.criarReservaNoBanco({
+      ...dados,
+      recursoId,
+      inicio: `2099-11-${String(dia).padStart(2, "0")}T10:00:00.000Z`,
+      fim: `2099-11-${String(dia).padStart(2, "0")}T12:00:00.000Z`,
+    });
+  }
+
+  it("compensa e mantém a reserva pendente quando o Catálogo não responde", async () => {
+    const reserva = await criarPendenteNoDia(1);
+
+    vi.mocked(
+      catalogo.criarBloqueioNoServico
+    ).mockRejectedValueOnce(new Error("Catálogo inacessível"));
+
+    await expect(
+      orquestrador.aprovarReservaComSaga(reserva.id)
+    ).rejects.toThrow("Catálogo inacessível");
+
+    const saga = await pool.query(
+      "SELECT id, status FROM sagas_reserva WHERE reserva_id = $1",
+      [reserva.id]
+    );
+
+    // O resultado do bloqueio é desconhecido: a compensação libera.
+    expect(saga.rows[0].status).toBe("COMPENSADA");
+    expect(
+      catalogo.liberarBloqueioNoServico
+    ).toHaveBeenCalledWith(saga.rows[0].id);
+
+    const atual =
+      await repositorio.buscarReservaDoBancoPorId(reserva.id);
+
+    expect(atual?.status).toBe("PENDENTE");
+
+    // Depois da compensação, a reserva pode ser aprovada de novo.
+    const aprovada =
+      await orquestrador.aprovarReservaComSaga(reserva.id);
+
+    expect(aprovada.status).toBe("CONFIRMADA");
+
+    await orquestrador.encerrarReservaComSaga(reserva.id, "CANCELADA");
+  });
+
+  it("registra a falha da compensação e a conclui na recuperação automática", async () => {
+    const reserva = await criarPendenteNoDia(2);
+
+    vi.mocked(
+      catalogo.criarBloqueioNoServico
+    ).mockRejectedValueOnce(new Error("Catálogo inacessível"));
+
+    vi.mocked(
+      catalogo.liberarBloqueioNoServico
+    ).mockRejectedValueOnce(new Error("Catálogo ainda fora"));
+
+    await expect(
+      orquestrador.aprovarReservaComSaga(reserva.id)
+    ).rejects.toThrow();
+
+    const falha = await sagaRepositorio.buscarSagaPorReserva(
+      Number(reserva.id)
+    );
+
+    expect(falha?.status).toBe("FALHA_COMPENSACAO");
+
+    // O Catálogo volta: a recuperação automática conclui a compensação.
+    await orquestrador.recuperarSagasPendentes();
+
+    const recuperada = await sagaRepositorio.buscarSagaPorId(
+      falha!.id
+    );
+
+    expect(recuperada?.status).toBe("COMPENSADA");
+
+    const atual =
+      await repositorio.buscarReservaDoBancoPorId(reserva.id);
+
+    expect(atual?.status).toBe("PENDENTE");
+  });
+
+  it("recusar uma reserva sem SAGA não chama o Catálogo", async () => {
+    const reserva = await criarPendenteNoDia(3);
+
+    const recusada = await orquestrador.encerrarReservaComSaga(
+      reserva.id,
+      "RECUSADA"
+    );
+
+    expect(recusada.status).toBe("RECUSADA");
+    expect(
+      catalogo.liberarBloqueioNoServico
+    ).not.toHaveBeenCalled();
+  });
+
+  it("guarda na SAGA o correlation-id da requisição", async () => {
+    const { executarComCorrelacao } = await import(
+      "../../infra/correlacao"
+    );
+
+    const reserva = await criarPendenteNoDia(4);
+
+    await executarComCorrelacao("corr-teste-saga", () =>
+      orquestrador.aprovarReservaComSaga(reserva.id)
+    );
+
+    const saga = await sagaRepositorio.buscarSagaPorReserva(
+      Number(reserva.id)
+    );
+
+    expect(saga?.correlationId).toBe("corr-teste-saga");
+
+    await orquestrador.encerrarReservaComSaga(reserva.id, "CANCELADA");
+  });
 });

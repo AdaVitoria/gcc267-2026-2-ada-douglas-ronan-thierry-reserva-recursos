@@ -22,25 +22,30 @@ import {
   encerrarReservaComSaga,
 } from "../../../modules/reserva/saga.orchestrator";
 
+import { ErroCircuitoAberto } from "../../../infra/circuit-breaker";
+import { ErroServicoIndisponivel } from "../../../infra/http-resiliente";
+import { log } from "../../../infra/log";
+import { comCorrelacao } from "../../../infra/rota";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export const GET = comCorrelacao(async () => {
   try {
     const reservas = await listarReservasDoBanco();
 
     return NextResponse.json(reservas);
   } catch (erro) {
-    console.error("Erro ao listar reservas:", erro);
+    log.erro("Erro ao listar reservas", erro);
 
     return NextResponse.json(
       { erro: "Não foi possível listar as reservas." },
       { status: 500 }
     );
   }
-}
+});
 
-export async function POST(request: Request) {
+export const POST = comCorrelacao(async (request: Request) => {
   let dados: NovaReserva;
 
   try {
@@ -94,7 +99,7 @@ export async function POST(request: Request) {
       recurso,
     }))
     .catch((erro) => {
-      console.error("Erro ao consultar o Catálogo:", erro);
+      log.erro("Erro ao consultar o Catálogo", erro);
 
       return {
         sucesso: false as const,
@@ -147,16 +152,16 @@ export async function POST(request: Request) {
 
     return NextResponse.json(reserva, { status: 201 });
   } catch (erro) {
-    console.error("Erro ao criar reserva:", erro);
+    log.erro("Erro ao criar reserva", erro);
 
     return NextResponse.json(
       { erro: "Não foi possível criar a reserva." },
       { status: 500 }
     );
   }
-}
+});
 
-export async function PATCH(request: Request) {
+export const PATCH = comCorrelacao(async (request: Request) => {
   let id: string;
   let status: "CONFIRMADA" | "RECUSADA" | "CANCELADA";
 
@@ -195,6 +200,8 @@ export async function PATCH(request: Request) {
   }
 
   try {
+    // Aprovar passa pela SAGA; recusar e cancelar liberam o bloqueio
+    // no Catálogo, se houver.
     const reserva =
       status === "CONFIRMADA"
         ? await aprovarReservaComSaga(id)
@@ -202,6 +209,22 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json(reserva);
   } catch (erro) {
+    // Catálogo fora do ar ou com o circuito aberto: a SAGA já
+    // compensou (ou deixou a compensação para a recuperação automática).
+    if (
+      erro instanceof ErroServicoIndisponivel ||
+      erro instanceof ErroCircuitoAberto
+    ) {
+      log.erro("Catálogo indisponível durante a SAGA", erro);
+
+      return NextResponse.json(
+        {
+          erro: "O Catálogo não respondeu. A aprovação foi desfeita e a reserva continua pendente; tente novamente.",
+        },
+        { status: 503 }
+      );
+    }
+
     const mensagem =
       erro instanceof Error ? erro.message : "";
 
@@ -246,11 +269,11 @@ export async function PATCH(request: Request) {
       );
     }
 
-    console.error("Erro ao atualizar reserva:", erro);
+    log.erro("Erro ao atualizar reserva", erro);
 
     return NextResponse.json(
       { erro: "Não foi possível atualizar a reserva." },
       { status: 500 }
     );
   }
-}
+});

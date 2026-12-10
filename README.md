@@ -31,6 +31,9 @@ solicitações de reserva.
 - Read model (CQRS) com o painel de reservas por status e por setor,
   alimentado por eventos e reconstruível por replay.
 - Endpoints de verificação da saúde dos serviços.
+- Circuit breaker, timeout e retentativas nas chamadas entre
+  serviços, com degradação quando uma dependência cai.
+- Correlation-id de ponta a ponta e logs estruturados em JSON.
 
 ## Arquitetura
 
@@ -133,7 +136,8 @@ OpenAPI 3.0.3.
 │   ├── 002-recursos.sql
 │   ├── 003-separacao-catalogo.sql
 │   ├── 004-outbox.sql
-│   └── 005-saga.sql
+│   ├── 005-saga.sql
+│   └── 006-correlacao.sql
 ├── docs/
 │   ├── adr/
 │   ├── equipe.md
@@ -142,6 +146,7 @@ OpenAPI 3.0.3.
 ├── scripts/
 │   ├── aplicar-migracoes.sh
 │   ├── preparar-testes.sh
+│   ├── rastrear.sh
 │   ├── reconstruir-read-model.sh
 │   └── testar.sh
 ├── services/
@@ -417,6 +422,60 @@ Outbox (replay):
 curl http://localhost:3003/painel
 ```
 
+## Resiliência e rastreamento
+
+A decisão está no [ADR 0011](docs/adr/0011-resiliencia-e-rastreamento.md).
+
+### Circuit breaker, timeout e retentativas
+
+Toda chamada do BFF aos serviços passa por
+[http-resiliente.ts](web/src/infra/http-resiliente.ts):
+
+- timeout de 2 s por tentativa;
+- até 3 tentativas com espera exponencial, só em operações
+  idempotentes;
+- um circuit breaker por serviço: abre após 3 falhas seguidas, falha
+  na hora enquanto aberto e testa de novo após 15 s.
+
+O estado dos circuitos aparece em http://localhost:3000/api/health.
+
+| Dependência fora | O que o usuário vê |
+| --- | --- |
+| Catálogo | Lista de recursos da última cópia, com aviso. Criar e aprovar reservas falham com mensagem clara. |
+| Notificação | Erro só na central de notificações; reservas continuam. |
+| Consulta | Aviso no painel; indicadores calculados com a lista local. |
+
+### Correlation-id
+
+Toda resposta da API traz o cabeçalho `x-correlation-id`. O mesmo id
+segue nas chamadas HTTP, no Outbox, nas mensagens do RabbitMQ, nos
+consumidores e nas compensações da SAGA. Todos os serviços registram
+logs em JSON com esse campo.
+
+Para ver o caminho completo de uma ação:
+
+```bash
+curl -s -D - -o /dev/null -X PATCH http://localhost:3000/api/reservas \
+  -H "Content-Type: application/json" \
+  -d '{"id":"1","status":"CONFIRMADA"}' | grep -i x-correlation-id
+
+./scripts/rastrear.sh <id-exibido>
+```
+
+Exemplo de saída para uma aprovação (resumida):
+
+```text
+web          SAGA iniciada
+catalogo     Requisição concluída  POST /bloqueios  200
+web          SAGA: recurso bloqueado no Catálogo
+web          SAGA concluída
+web          Requisição concluída  PATCH /api/reservas  200
+web          Evento publicado  NOTIFICACAO_SOLICITADA
+notificacao  Evento processado  NOTIFICACAO_SOLICITADA
+web          Evento publicado  RESERVA_STATUS_ALTERADO
+consulta     Evento processado  RESERVA_STATUS_ALTERADO
+```
+
 ## Comunicação assíncrona
 
 A criação ou atualização de uma reserva registra um evento
@@ -486,15 +545,19 @@ evento gere notificações duplicadas.
 
 ## Testes e integração contínua
 
-A versão atual possui 64 testes automatizados, executados
+A versão atual possui 89 testes automatizados, executados
 localmente e na CI:
 
 | Onde | Testes | O que provam |
 | --- | --- | --- |
 | Web — regras de negócio | 15 unitários | Validações e conflitos de horário. |
 | Web — repositório de reservas | 12 de integração | Ciclo da reserva e gravação do evento no Outbox na mesma transação. |
-| Web — publicador do Outbox | 3 de integração | O evento só é marcado como publicado após a confirmação do broker; sem confirmação, continua pendente e é republicado depois. |
-| Web — SAGA de aprovação | 3 de integração | Conclusão da SAGA, compensação após falha depois do bloqueio e recuperação de uma compensação que falhou. |
+| Web — publicador do Outbox | 4 de integração | O evento só é marcado como publicado após a confirmação do broker; sem confirmação, continua pendente e é republicado depois. |
+| Web — circuit breaker | 7 unitários | Abre após o limite, falha sem chamar a dependência, meio aberto com uma chamada de teste, fecha ou reabre. |
+| Web — retentativas | 4 unitários | Repete até funcionar, desiste no limite, espera exponencial. |
+| Web — chamadas entre serviços | 5 unitários | Retry só em operações idempotentes, circuito por serviço, 4xx não conta como falha, correlation-id propagado. |
+| Web — correlation-id nas rotas | 4 unitários | Reaproveita ou gera o id, devolve na resposta e registra em JSON. |
+| Web — SAGA de aprovação | 7 de integração | Conclusão da SAGA e falhas forçadas com o Catálogo substituído: falha depois do bloqueio, Catálogo fora do ar, compensação que falha e é recuperada, cancelamento e correlation-id. |
 | Catálogo — bloqueios | 8 de integração | Períodos sobrepostos são recusados, bloqueio idempotente por SAGA, histórico da liberação e recusa de um bloqueio atrasado depois da compensação. |
 | Consulta — validação de eventos | 6 unitários | Só eventos de reserva bem formados alimentam o read model. |
 | Consulta — projeção | 6 de integração | Projeção idempotente, tolerante à ordem, painel e filtros. |
@@ -513,6 +576,7 @@ Os testes verificam:
 - Publicação confirmada e republicação após falha do broker.
 - Idempotência do consumidor de notificações.
 - Conclusão da SAGA, compensação após bloqueio e recuperação de falhas.
+- Circuit breaker, retentativas e propagação do correlation-id.
 - Projeção do read model e indicadores do painel.
 
 ### Executar os testes localmente
@@ -539,7 +603,7 @@ Git Bash.
 Resultado esperado:
 
 ```text
-Web:         Tests  33 passed (33)
+Web:         Tests  58 passed (58)
 Catálogo:    Tests   8 passed (8)
 Notificação: Tests  11 passed (11)
 Consulta:    Tests  12 passed (12)
@@ -637,7 +701,8 @@ docker compose start catalogo
 ```
 
 Em alguns segundos o recuperador automático conclui a compensação e a
-SAGA passa para `COMPENSADA` (o recuperador roda a cada 10 s). Aprove de novo: a reserva é confirmada e
+SAGA passa para `COMPENSADA` (o recuperador roda a cada 10 s, e o
+circuit breaker libera uma nova tentativa ao Catálogo a cada 15 s). Aprove de novo: a reserva é confirmada e
 o bloqueio aparece em http://localhost:3001/recursos/1/bloqueios.
 
 Para ver o conflito, crie duas reservas sobrepostas para o mesmo
@@ -679,7 +744,7 @@ docker compose logs --tail=30 notificacao
 Evidência esperada:
 
 ```text
-[RabbitMQ] Evento duplicado ignorado: UUID_DO_EVENTO
+{"ts":"...","nivel":"info","servico":"notificacao","correlationId":"...","msg":"Evento duplicado ignorado","eventoId":"UUID_DO_EVENTO","tipo":"NOTIFICACAO_SOLICITADA"}
 ```
 
 Esse procedimento altera propositalmente a marcação de
@@ -687,7 +752,35 @@ publicação de um evento de teste.
 
 Não execute esse procedimento em ambiente de produção.
 
-### Cenário 4 — Falha de compensação da SAGA no cancelamento
+### Cenário 4 — Circuit breaker e degradação
+
+Abra http://localhost:3000 para carregar a lista de recursos e
+derrube o Catálogo:
+
+```bash
+docker compose stop catalogo
+```
+
+Recarregue a página algumas vezes. As primeiras tentativas demoram
+cerca de 0,7 s (timeout e retentativas); depois o circuito abre e as
+respostas voltam em milissegundos, com a lista salva e um aviso.
+
+```bash
+curl -s http://localhost:3000/api/health
+docker compose logs --no-log-prefix web | grep "Circuito catalogo"
+```
+
+Religue o Catálogo e aguarde 15 s: a próxima chamada fecha o
+circuito.
+
+```bash
+docker compose start catalogo
+```
+
+Os cenários de recuperação e idempotência foram validados
+manualmente no ambiente local.
+
+### Cenário 5 — Falha de compensação da SAGA no cancelamento
 
 Em ambiente de desenvolvimento, crie e aprove uma reserva de teste.
 Mantenha a página aberta e interrompa o Catálogo:
@@ -733,7 +826,7 @@ LIBERADO. A recuperação ocorreu sem alterações manuais nos bancos.
 | D4 | Outbox e consumidor idempotente | Implementado, com testes na CI |
 | D5 | SAGA | Implementado, com testes que forçam as falhas |
 | D6 | CQRS e Event Sourcing | Read model implementado, com replay a partir do Outbox |
-| D7 | Circuit Breaker e rastreamento | Planejado |
+| D7 | Circuit Breaker e rastreamento | Implementado, com testes e roteiro de falha |
 | D8 | Deploy e testes de caos | Planejado |
 | E9 | Apresentação final | Planejado |
 
@@ -751,6 +844,7 @@ das entregas pela disciplina.
 - [ADR 0008 — Consumidor idempotente](docs/adr/0008-consumidor-idempotente.md)
 - [ADR 0009 — SAGA orquestrada](docs/adr/0009-saga-orquestrada.md)
 - [ADR 0010 — Read model (CQRS)](docs/adr/0010-read-model-cqrs.md)
+- [ADR 0011 — Resiliência e rastreamento](docs/adr/0011-resiliencia-e-rastreamento.md)
 
 ## Limitações atuais
 

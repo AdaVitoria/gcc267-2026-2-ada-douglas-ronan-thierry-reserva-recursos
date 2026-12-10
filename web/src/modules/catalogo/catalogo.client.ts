@@ -1,3 +1,5 @@
+import { chamarServico } from "../../infra/http-resiliente";
+import { log } from "../../infra/log";
 import type { Recurso } from "./recurso";
 
 export interface NovoBloqueio {
@@ -35,6 +37,16 @@ function obterUrlCatalogo(): string {
   ).replace(/\/+$/, "");
 }
 
+function urlCatalogo(caminho: string): string {
+  return `${obterUrlCatalogo()}${caminho}`;
+}
+
+// Última lista obtida com sucesso: usada quando o Catálogo cai.
+let ultimaListaRecursos:
+  | { recursos: Recurso[]; obtidaEm: string }
+  | undefined;
+
+/** Converte uma resposta 4xx do Catálogo em ErroCatalogo com o status. */
 async function tratarErroCatalogo(
   resposta: Response
 ): Promise<never> {
@@ -54,12 +66,9 @@ async function tratarErroCatalogo(
 }
 
 export async function listarRecursosDoServico(): Promise<Recurso[]> {
-  const resposta = await fetch(
-    `${obterUrlCatalogo()}/recursos`,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
+  const resposta = await chamarServico(
+    "catalogo",
+    urlCatalogo("/recursos")
   );
 
   if (!resposta.ok) {
@@ -68,18 +77,52 @@ export async function listarRecursosDoServico(): Promise<Recurso[]> {
     );
   }
 
-  return (await resposta.json()) as Recurso[];
+  const recursos = (await resposta.json()) as Recurso[];
+
+  ultimaListaRecursos = {
+    recursos,
+    obtidaEm: new Date().toISOString(),
+  };
+
+  return recursos;
+}
+
+export interface ListaRecursos {
+  recursos: Recurso[];
+  /** Data da cópia, quando o Catálogo está fora e a lista é antiga. */
+  degradadoDesde?: string;
+}
+
+/**
+ * Lista os recursos; com o Catálogo fora do ar, devolve a última lista
+ * obtida, marcada como degradada. Sem cópia, propaga o erro.
+ */
+export async function listarRecursosComFallback(): Promise<ListaRecursos> {
+  try {
+    return { recursos: await listarRecursosDoServico() };
+  } catch (erro) {
+    if (!ultimaListaRecursos) {
+      throw erro;
+    }
+
+    log.aviso("Catálogo indisponível: usando a última lista de recursos.", {
+      obtidaEm: ultimaListaRecursos.obtidaEm,
+      causa: erro instanceof Error ? erro.message : String(erro),
+    });
+
+    return {
+      recursos: ultimaListaRecursos.recursos,
+      degradadoDesde: ultimaListaRecursos.obtidaEm,
+    };
+  }
 }
 
 export async function buscarRecursoDoServicoPorId(
   id: number
 ): Promise<Recurso | undefined> {
-  const resposta = await fetch(
-    `${obterUrlCatalogo()}/recursos/${id}`,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
+  const resposta = await chamarServico(
+    "catalogo",
+    urlCatalogo(`/recursos/${id}`)
   );
 
   if (resposta.status === 404) {
@@ -95,21 +138,22 @@ export async function buscarRecursoDoServicoPorId(
   return (await resposta.json()) as Recurso;
 }
 
+/**
+ * Passo da SAGA: bloqueia o recurso no Catálogo. O Catálogo trata o
+ * bloqueio como idempotente pelo sagaId, então a chamada pode ser
+ * repetida com segurança depois de uma falha de rede.
+ */
 export async function criarBloqueioNoServico(
   dados: NovoBloqueio
 ): Promise<Bloqueio> {
-  const resposta = await fetch(
-    `${obterUrlCatalogo()}/bloqueios`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(dados),
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
-  );
+  const resposta = await chamarServico("catalogo", urlCatalogo("/bloqueios"), {
+    method: "POST",
+    idempotente: true,
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(dados),
+  });
 
   if (!resposta.ok) {
     await tratarErroCatalogo(resposta);
@@ -121,12 +165,9 @@ export async function criarBloqueioNoServico(
 export async function buscarBloqueioNoServico(
   sagaId: string
 ): Promise<Bloqueio | undefined> {
-  const resposta = await fetch(
-    `${obterUrlCatalogo()}/bloqueios/${encodeURIComponent(sagaId)}`,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
+  const resposta = await chamarServico(
+    "catalogo",
+    urlCatalogo(`/bloqueios/${encodeURIComponent(sagaId)}`)
   );
 
   if (resposta.status === 404) {
@@ -140,16 +181,14 @@ export async function buscarBloqueioNoServico(
   return (await resposta.json()) as Bloqueio;
 }
 
+/** Compensação da SAGA: libera o bloqueio (idempotente no Catálogo). */
 export async function liberarBloqueioNoServico(
   sagaId: string
 ): Promise<void> {
-  const resposta = await fetch(
-    `${obterUrlCatalogo()}/bloqueios/${encodeURIComponent(sagaId)}`,
-    {
-      method: "DELETE",
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
+  const resposta = await chamarServico(
+    "catalogo",
+    urlCatalogo(`/bloqueios/${encodeURIComponent(sagaId)}`),
+    { method: "DELETE" }
   );
 
   if (!resposta.ok) {

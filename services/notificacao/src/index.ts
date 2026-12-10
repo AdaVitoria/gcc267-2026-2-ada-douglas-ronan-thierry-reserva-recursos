@@ -1,4 +1,6 @@
 import express from "express";
+
+import { log, middlewareDeCorrelacao } from "./observabilidade";
 import { verificarBanco } from "./database";
 import { iniciarConsumidor } from "./consumidor";
 
@@ -14,6 +16,7 @@ const app = express();
 const porta = Number(process.env.PORT ?? 3002);
 
 app.use(express.json());
+app.use(middlewareDeCorrelacao);
 
 const tiposValidos: TipoNotificacao[] = [
   "SOLICITACAO",
@@ -38,7 +41,7 @@ app.get("/notificacoes", async (_req, res) => {
 
     res.json(notificacoes);
   } catch (erro) {
-    console.error("Erro ao listar notificações:", erro);
+    log.erro("Erro ao listar notificações", erro);
 
     res.status(500).json({
       erro: "Não foi possível listar notificações.",
@@ -72,7 +75,7 @@ app.post("/notificacoes", async (req, res) => {
 
     res.status(201).json(notificacao);
   } catch (erro) {
-    console.error("Erro ao registrar notificação:", erro);
+    log.erro("Erro ao registrar notificação", erro);
 
     res.status(500).json({
       erro: "Não foi possível registrar a notificação.",
@@ -108,7 +111,7 @@ app.patch("/notificacoes", async (req, res) => {
       sucesso: true,
     });
   } catch (erro) {
-    console.error("Erro ao atualizar notificação:", erro);
+    log.erro("Erro ao atualizar notificação", erro);
 
     res.status(500).json({
       erro: "Não foi possível atualizar a notificação.",
@@ -120,15 +123,10 @@ app.listen(
   porta,
   process.env.HOST ?? "127.0.0.1",
   () => {
-    console.log(
-      `Serviço de Notificação executando na porta ${porta}`
-    );
+    log.info(`Serviço de Notificação executando na porta ${porta}`);
 
     void iniciarConsumidor().catch((erro) => {
-      console.error(
-        "Falha inesperada no consumidor RabbitMQ:",
-        erro
-      );
+      log.erro("Falha inesperada no consumidor RabbitMQ", erro);
     });
   }
 );

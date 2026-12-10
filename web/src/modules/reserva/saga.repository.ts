@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { obterCorrelationId } from "../../infra/correlacao";
 import { pool } from "../../infra/database";
 
 export type StatusSaga =
@@ -18,6 +19,8 @@ export interface SagaReserva {
   criadaEm: Date;
   atualizadaEm: Date;
   finalizadaEm: Date | null;
+  /** Correlation-id da requisição que iniciou a SAGA. */
+  correlationId: string | null;
 }
 
 const camposSaga = `
@@ -28,21 +31,22 @@ const camposSaga = `
   ultimo_erro AS "ultimoErro",
   criado_em AS "criadaEm",
   atualizado_em AS "atualizadaEm",
-  finalizado_em AS "finalizadaEm"
+  finalizado_em AS "finalizadaEm",
+  correlation_id AS "correlationId"
 `;
 
 export async function iniciarSaga(
   reservaId: number
 ): Promise<SagaReserva> {
   const resultado = await pool.query<SagaReserva>(
-    `INSERT INTO sagas_reserva (reserva_id)
-     VALUES ($1)
+    `INSERT INTO sagas_reserva (reserva_id, correlation_id)
+     VALUES ($1, $2)
      ON CONFLICT (reserva_id)
        WHERE status NOT IN ('COMPENSADA')
      DO UPDATE SET
        reserva_id = EXCLUDED.reserva_id
      RETURNING ${camposSaga}`,
-    [reservaId]
+    [reservaId, obterCorrelationId() ?? null]
   );
 
   return resultado.rows[0];

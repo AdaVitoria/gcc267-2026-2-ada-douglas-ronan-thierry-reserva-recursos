@@ -1,17 +1,17 @@
+import { chamarServico } from "../../infra/http-resiliente";
 import type { Notificacao } from "./notificacao";
 
-const NOTIFICACAO_URL = (
-  process.env.NOTIFICACAO_URL ??
-  "http://127.0.0.1:3002"
-).replace(/\/+$/, "");
+function urlNotificacao(caminho: string): string {
+  return `${(
+    process.env.NOTIFICACAO_URL ??
+    "http://127.0.0.1:3002"
+  ).replace(/\/+$/, "")}${caminho}`;
+}
 
 export async function listarNotificacoesDoServico(): Promise<Notificacao[]> {
-  const resposta = await fetch(
-    `${NOTIFICACAO_URL}/notificacoes`,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    }
+  const resposta = await chamarServico(
+    "notificacao",
+    urlNotificacao("/notificacoes")
   );
 
   if (!resposta.ok) {
@@ -26,16 +26,15 @@ export async function listarNotificacoesDoServico(): Promise<Notificacao[]> {
 export async function marcarComoLidaNoServico(
   id: number
 ): Promise<boolean> {
-  const resposta = await fetch(
-    `${NOTIFICACAO_URL}/notificacoes`,
+  // Marcar como lida pode ser repetido sem efeito duplicado.
+  const resposta = await chamarServico(
+    "notificacao",
+    urlNotificacao("/notificacoes"),
     {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      idempotente: true,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
     }
   );
 

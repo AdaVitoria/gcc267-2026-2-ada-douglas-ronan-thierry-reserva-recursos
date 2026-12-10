@@ -1,4 +1,6 @@
-﻿import { sagaPool } from "../../infra/database";
+import { executarComCorrelacao } from "../../infra/correlacao";
+import { sagaPool } from "../../infra/database";
+import { log } from "../../infra/log";
 
 import {
   criarBloqueioNoServico,
@@ -133,7 +135,7 @@ async function compensarSaga(
     motivo
   );
 
-  console.log(`[SAGA] Compensada: ${atual.id}`);
+  log.info("SAGA compensada", { sagaId: atual.id, motivo });
 }
 
 async function processarSaga(
@@ -187,28 +189,32 @@ async function processarSaga(
         "RECURSO_BLOQUEADO"
       );
 
-      console.log(
-        `[SAGA] Recurso bloqueado: ${saga.id}`
-      );
+      log.info("SAGA: recurso bloqueado no Catálogo", {
+        sagaId: saga.id,
+        reservaId: saga.reservaId,
+      });
     }
 
     const confirmada =
       await atualizarStatusReservaNoBanco(
         reserva.id,
         "CONFIRMADA",
-        saga.id
+        { sagaId: saga.id }
       );
 
-    console.log(`[SAGA] Concluída: ${saga.id}`);
+    log.info("SAGA concluída", {
+      sagaId: saga.id,
+      reservaId: saga.reservaId,
+    });
 
     return confirmada;
   } catch (erro) {
     const mensagem = obterMensagemErro(erro);
 
-    console.error(
-      `[SAGA] Falha em ${saga.id}:`,
-      mensagem
-    );
+    log.erro("SAGA: falha, iniciando compensação", erro, {
+      sagaId: saga.id,
+      reservaId: saga.reservaId,
+    });
 
     const atual = await buscarSagaPorId(saga.id);
 
@@ -262,7 +268,7 @@ export async function aprovarReservaComSaga(
 
     const saga = await iniciarSaga(reservaId);
 
-    console.log(`[SAGA] Iniciada: ${saga.id}`);
+    log.info("SAGA iniciada", { sagaId: saga.id, reservaId });
 
     return processarSaga(saga);
   });
@@ -295,10 +301,9 @@ export async function encerrarReservaComSaga(
           `Reserva ${status.toLowerCase()}.`
         );
       } catch (erro) {
-        console.error(
-          `[SAGA] Liberação pendente: ${saga.id}`,
-          obterMensagemErro(erro)
-        );
+        log.erro("SAGA: liberação pendente, será retomada", erro, {
+          sagaId: saga.id,
+        });
       }
     }
 
@@ -311,48 +316,55 @@ export async function recuperarSagasPendentes():
   const pendentes = await listarSagasPendentes();
 
   for (const saga of pendentes) {
-    try {
-      await comBloqueioReserva(
-        saga.reservaId,
-        async () => {
-          const atual = await buscarSagaPorId(saga.id);
+    // Os logs da recuperação carregam o correlation-id da requisição
+    // que iniciou a SAGA.
+    await executarComCorrelacao(saga.correlationId, () =>
+      recuperarSaga(saga)
+    );
+  }
+}
 
-          if (!atual || atual.status === "COMPENSADA") {
-            return;
-          }
+async function recuperarSaga(saga: SagaReserva): Promise<void> {
+  try {
+    await comBloqueioReserva(
+      saga.reservaId,
+      async () => {
+        const atual = await buscarSagaPorId(saga.id);
 
-          const reserva = await buscarReservaDoBancoPorId(
-            String(atual.reservaId)
+        if (!atual || atual.status === "COMPENSADA") {
+          return;
+        }
+
+        const reserva = await buscarReservaDoBancoPorId(
+          String(atual.reservaId)
+        );
+
+        if (
+          reserva?.status === "CANCELADA" ||
+          reserva?.status === "RECUSADA" ||
+          atual.status === "COMPENSANDO" ||
+          atual.status === "FALHA_COMPENSACAO"
+        ) {
+          await registrarTentativaSaga(atual.id);
+
+          await compensarSaga(
+            atual,
+            atual.ultimoErro ?? "Recuperação da compensação."
           );
 
-          if (
-            reserva?.status === "CANCELADA" ||
-            reserva?.status === "RECUSADA" ||
-            atual.status === "COMPENSANDO" ||
-            atual.status === "FALHA_COMPENSACAO"
-          ) {
-            await registrarTentativaSaga(atual.id);
-
-            await compensarSaga(
-              atual,
-              atual.ultimoErro ?? "Recuperação da compensação."
-            );
-
-            return;
-          }
-
-          if (atual.status === "CONCLUIDA") {
-            return;
-          }
-
-          await processarSaga(atual);
+          return;
         }
-      );
-    } catch (erro) {
-      console.error(
-        `[SAGA] Falha na recuperação de ${saga.id}:`,
-        obterMensagemErro(erro)
-      );
-    }
+
+        if (atual.status === "CONCLUIDA") {
+          return;
+        }
+
+        await processarSaga(atual);
+      }
+    );
+  } catch (erro) {
+    log.erro("SAGA: falha na recuperação", erro, {
+      sagaId: saga.id,
+    });
   }
 }
