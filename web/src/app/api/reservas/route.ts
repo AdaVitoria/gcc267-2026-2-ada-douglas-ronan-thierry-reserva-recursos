@@ -138,7 +138,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const reserva = await criarReservaNoBanco(dados);
+    const reserva = await criarReservaNoBanco(dados, {
+      id: recurso.id,
+      nome: recurso.nome,
+      tipo: recurso.tipo,
+      setor: recurso.setor,
+    });
 
     return NextResponse.json(reserva, { status: 201 });
   } catch (erro) {

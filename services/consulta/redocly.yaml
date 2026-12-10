@@ -1,0 +1,6 @@
+extends:
+  - minimal
+
+rules:
+  # O projeto utiliza endereços locais no ambiente de desenvolvimento.
+  no-server-example.com: off

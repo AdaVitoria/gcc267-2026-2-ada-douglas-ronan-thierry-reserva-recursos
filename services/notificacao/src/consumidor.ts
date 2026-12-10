@@ -11,6 +11,13 @@ const FILA =
   process.env.RABBITMQ_QUEUE ??
   "reservamais.notificacoes";
 
+const EXCHANGE =
+  process.env.RABBITMQ_EXCHANGE ??
+  "reservamais.eventos";
+
+// Única routing key que interessa a este serviço.
+const EVENTO = "NOTIFICACAO_SOLICITADA";
+
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -55,6 +62,12 @@ export async function iniciarConsumidor(): Promise<void> {
           "x-dead-letter-routing-key": filaInvalidos,
         },
       });
+
+      await canal.assertExchange(EXCHANGE, "topic", {
+        durable: true,
+      });
+
+      await canal.bindQueue(FILA, EXCHANGE, EVENTO);
 
       await canal.prefetch(1);
 

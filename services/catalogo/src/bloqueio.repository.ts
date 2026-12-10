@@ -203,3 +203,19 @@ export async function buscarBloqueioPorSaga(
 
   return resultado.rows[0];
 }
+
+/** Bloqueios ativos de um recurso, em ordem de início. */
+export async function listarBloqueiosAtivosDoRecurso(
+  recursoId: number
+): Promise<Bloqueio[]> {
+  const resultado = await pool.query<Bloqueio>(
+    `SELECT ${camposBloqueio}
+     FROM bloqueios
+     WHERE recurso_id = $1
+       AND status = 'ATIVO'
+     ORDER BY inicio`,
+    [recursoId]
+  );
+
+  return resultado.rows;
+}

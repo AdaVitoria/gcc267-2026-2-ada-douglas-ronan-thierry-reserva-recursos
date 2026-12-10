@@ -62,7 +62,8 @@ o formato que institui.
 | [0006](0006-extracao-de-microsservicos.md) | Extração de microsserviços | Proposto — em revisão no PR do Desafio 4 |
 | [0007](0007-rabbitmq-e-outbox.md) | RabbitMQ e Transactional Outbox | Proposto — em revisão no PR do Desafio 4 |
 | [0008](0008-consumidor-idempotente.md) | Consumidor idempotente | Proposto — em revisão no PR do Desafio 4 |
-| [0009](0009-saga-orquestrada.md) | SAGA orquestrada para aprovação de reservas | Pendente de revisão |
+| [0009](0009-saga-orquestrada.md) | SAGA orquestrada para aprovação de reservas | Proposto — em revisão no PR do Desafio 5 |
+| [0010](0010-read-model-cqrs.md) | Read model (CQRS) alimentado por eventos | Proposto — em revisão no PR do Desafio 6 |
 
 ## Evolução arquitetural do Reserva+
 
@@ -113,7 +114,15 @@ o formato que institui.
 - Validação da recuperação após falhas de comunicação.
 - Atualização do contrato OpenAPI do Catálogo.
 - Inclusão da migration da SAGA na integração contínua.
-- 30 testes automatizados aprovados localmente.
+- Testes que forçam a falha no bloqueio, na confirmação e na própria
+  compensação.
+
+### D6 — CQRS
+
+- Microsserviço de Consulta com read model próprio.
+- Exchange topic com uma fila por serviço consumidor.
+- Projeção idempotente e tolerante à ordem dos eventos.
+- Reconstrução do read model por replay do Outbox.
 
 As decisões anteriores permanecem registradas para preservar
 o histórico da evolução arquitetural do projeto.

@@ -37,6 +37,9 @@ jobs:
       NEXT_TELEMETRY_DISABLED: 1
       TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/reservamais_test
       NOTIFICACAO_TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/notificacao_test
+      CATALOGO_TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/catalogo_test
+      CONSULTA_TEST_DATABASE_URL: postgresql://reserva:reserva_test@localhost:5432/consulta_test
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
     defaults:
       run:
@@ -44,6 +47,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # O SonarCloud usa o histórico completo para atribuir problemas novos.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -53,6 +59,7 @@ jobs:
             web/package-lock.json
             services/catalogo/package-lock.json
             services/notificacao/package-lock.json
+            services/consulta/package-lock.json
 
       - name: Instalar dependências Web
         id: install
@@ -69,9 +76,17 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/004-outbox.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../database/005-saga.sql
 
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE catalogo_test;"
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/001-inicial.sql
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/003-bloqueios.sql
+          psql "$CATALOGO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/catalogo/database/004-compensacoes.sql
+
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE notificacao_test;"
           psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/001-inicial.sql
           psql "$NOTIFICACAO_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/notificacao/database/002-idempotencia.sql
+
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE consulta_test;"
+          psql "$CONSULTA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f ../services/consulta/database/001-inicial.sql
 
       - name: Lint Web
         id: lint
@@ -79,7 +94,7 @@ jobs:
 
       - name: Testes automatizados
         id: tests
-        run: npm test
+        run: npm run test:coverage
 
       - name: Build Web
         id: build
@@ -94,6 +109,13 @@ jobs:
         id: catalogo_build
         working-directory: services/catalogo
         run: npm run build
+
+      - name: Testes do Catálogo
+        id: catalogo_tests
+        working-directory: services/catalogo
+        env:
+          TEST_DATABASE_URL: ${{ env.CATALOGO_TEST_DATABASE_URL }}
+        run: npm run test:coverage
 
       - name: Validar OpenAPI Catálogo
         id: catalogo_openapi
@@ -115,17 +137,48 @@ jobs:
         working-directory: services/notificacao
         env:
           TEST_DATABASE_URL: ${{ env.NOTIFICACAO_TEST_DATABASE_URL }}
-        run: npm test
+        run: npm run test:coverage
 
       - name: Validar OpenAPI Notificação
         id: notificacao_openapi
         working-directory: services/notificacao
         run: npx --yes @redocly/cli lint openapi.yaml --config redocly.yaml
 
+      - name: Instalar dependências da Consulta
+        id: consulta_install
+        working-directory: services/consulta
+        run: npm ci
+
+      - name: Build Consulta
+        id: consulta_build
+        working-directory: services/consulta
+        run: npm run build
+
+      - name: Testes da Consulta
+        id: consulta_tests
+        working-directory: services/consulta
+        env:
+          TEST_DATABASE_URL: ${{ env.CONSULTA_TEST_DATABASE_URL }}
+        run: npm run test:coverage
+
+      - name: Validar OpenAPI Consulta
+        id: consulta_openapi
+        working-directory: services/consulta
+        run: npx --yes @redocly/cli lint openapi.yaml --config redocly.yaml
+
       - name: Validar Docker Compose
         id: compose
         working-directory: .
         run: docker compose config --quiet
+
+      # Executa somente quando o segredo SONAR_TOKEN estiver configurado
+      # no repositório (Settings > Secrets and variables > Actions).
+      - name: Análise SonarCloud
+        id: sonar
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
 
       - name: Comentar no PR quando quebrar
         if: failure() && github.event_name == 'pull_request'
@@ -140,12 +193,18 @@ jobs:
               build: '${{ steps.build.outcome }}',
               catalogo_install: '${{ steps.catalogo_install.outcome }}',
               catalogo_build: '${{ steps.catalogo_build.outcome }}',
+              catalogo_tests: '${{ steps.catalogo_tests.outcome }}',
               catalogo_openapi: '${{ steps.catalogo_openapi.outcome }}',
               notificacao_install: '${{ steps.notificacao_install.outcome }}',
               notificacao_build: '${{ steps.notificacao_build.outcome }}',
               notificacao_tests: '${{ steps.notificacao_tests.outcome }}',
               notificacao_openapi: '${{ steps.notificacao_openapi.outcome }}',
+              consulta_install: '${{ steps.consulta_install.outcome }}',
+              consulta_build: '${{ steps.consulta_build.outcome }}',
+              consulta_tests: '${{ steps.consulta_tests.outcome }}',
+              consulta_openapi: '${{ steps.consulta_openapi.outcome }}',
               compose: '${{ steps.compose.outcome }}',
+              sonar: '${{ steps.sonar.outcome }}',
             };
 
             const falhou =
@@ -182,6 +241,9 @@ jobs:
               catalogo_build: [
                 'O Catálogo encontrou um recurso indisponível: a compilação.',
               ],
+              catalogo_tests: [
+                'Dois bloqueios no mesmo horário. O Catálogo não aprovou.',
+              ],
               catalogo_openapi: [
                 'O contrato do Catálogo precisa de revisão.',
               ],
@@ -197,8 +259,23 @@ jobs:
               notificacao_openapi: [
                 'O contrato da Notificação precisa de revisão.',
               ],
+              consulta_install: [
+                'O read model não conseguiu nem instalar as dependências.',
+              ],
+              consulta_build: [
+                'A Consulta não compilou. Eventualmente consistente, eventualmente compilado.',
+              ],
+              consulta_tests: [
+                'A projeção leu os eventos e chegou a outra conclusão.',
+              ],
+              consulta_openapi: [
+                'O contrato da Consulta precisa de revisão.',
+              ],
               compose: [
                 'Os containers não chegaram a um acordo.',
+              ],
+              sonar: [
+                'O SonarCloud encontrou algo que merece uma segunda olhada.',
               ],
             };
 

@@ -8,6 +8,7 @@ import {
   criarBloqueio,
   liberarBloqueio,
   buscarBloqueioPorSaga,
+  listarBloqueiosAtivosDoRecurso,
 } from "./bloqueio.repository";
 
 const app = express();
@@ -90,6 +91,27 @@ app.get("/recursos/:id", async (req, res) => {
 
     res.status(500).json({
       erro: "Não foi possível consultar o recurso.",
+    });
+  }
+});
+
+app.get("/recursos/:id/bloqueios", async (req, res) => {
+  const id = Number(req.params.id);
+
+  if (!idValido(id)) {
+    res.status(400).json({
+      erro: "ID de recurso inválido.",
+    });
+    return;
+  }
+
+  try {
+    res.json(await listarBloqueiosAtivosDoRecurso(id));
+  } catch (erro) {
+    console.error("Erro ao listar bloqueios:", erro);
+
+    res.status(500).json({
+      erro: "Não foi possível consultar os bloqueios.",
     });
   }
 });

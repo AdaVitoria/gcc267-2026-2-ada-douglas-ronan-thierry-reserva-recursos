@@ -1,13 +1,10 @@
 import amqp from "amqplib";
 import { pool } from "./database";
+import { declararTopologia, EXCHANGE } from "./mensageria";
 
 const RABBITMQ_URL =
   process.env.RABBITMQ_URL ??
   "amqp://reservamais:reservamais_dev@127.0.0.1:5672";
-
-const FILA =
-  process.env.RABBITMQ_QUEUE ??
-  "reservamais.notificacoes";
 
 interface EventoOutbox {
   id: string;
@@ -45,8 +42,9 @@ export async function publicarProximoEvento(
       return false;
     }
 
-    canal.sendToQueue(
-      FILA,
+    canal.publish(
+      EXCHANGE,
+      evento.tipo,
       Buffer.from(JSON.stringify(evento)),
       {
         persistent: true,
@@ -132,19 +130,7 @@ export async function iniciarPublicadorOutbox(): Promise<void> {
         conectado = false;
       });
 
-      const filaInvalidos = `${FILA}.invalidos`;
-
-      await canal.assertQueue(filaInvalidos, {
-        durable: true,
-      });
-
-      await canal.assertQueue(FILA, {
-        durable: true,
-        arguments: {
-          "x-dead-letter-exchange": "",
-          "x-dead-letter-routing-key": filaInvalidos,
-        },
-      });
+      await declararTopologia(canal);
 
       console.log("[Outbox] Publicador conectado ao RabbitMQ.");
 

@@ -14,7 +14,8 @@ const urlTeste = process.env.TEST_DATABASE_URL;
 const AGREGADO_TESTE = 2147480002;
 
 interface MensagemEnviada {
-  fila: string;
+  exchange: string;
+  routingKey: string;
   conteudo: unknown;
   opcoes: amqp.Options.Publish | undefined;
 }
@@ -24,13 +25,15 @@ function criarCanalFalso(confirmar: boolean) {
   const enviadas: MensagemEnviada[] = [];
 
   const canal = {
-    sendToQueue(
-      fila: string,
+    publish(
+      exchange: string,
+      routingKey: string,
       conteudo: Buffer,
       opcoes?: amqp.Options.Publish
     ) {
       enviadas.push({
-        fila,
+        exchange,
+        routingKey,
         conteudo: JSON.parse(conteudo.toString("utf8")),
         opcoes,
       });
@@ -126,6 +129,8 @@ describe.skipIf(!urlTeste)("Publicador do Outbox (PostgreSQL)", () => {
 
     expect(publicado).toBe(true);
     expect(enviadas).toHaveLength(1);
+    expect(enviadas[0].exchange).toBe("reservamais.eventos");
+    expect(enviadas[0].routingKey).toBe("NOTIFICACAO_SOLICITADA");
     expect(enviadas[0].opcoes?.messageId).toBe(id);
     expect(enviadas[0].opcoes?.persistent).toBe(true);
     expect(enviadas[0].conteudo).toMatchObject({

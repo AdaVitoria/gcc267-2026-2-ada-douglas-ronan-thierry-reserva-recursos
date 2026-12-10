@@ -28,6 +28,8 @@ solicitações de reserva.
 - Recuperação automática após indisponibilidade do RabbitMQ.
 - SAGA orquestrada para aprovação e compensação de reservas.
 - Bloqueio idempotente de recursos e recuperação automática de compensações.
+- Read model (CQRS) com o painel de reservas por status e por setor,
+  alimentado por eventos e reconstruível por replay.
 - Endpoints de verificação da saúde dos serviços.
 
 ## Arquitetura
@@ -42,9 +44,11 @@ Atualmente, o sistema está organizado em três contextos:
 | Catálogo | Consulta de recursos, disponibilidade, setores responsáveis e bloqueios. |
 | Reserva | Solicitações, validações e gerenciamento do ciclo de vida das reservas. |
 | Notificação | Processamento e consulta de avisos relacionados às reservas. |
+| Consulta | Read model (CQRS) com a visão de reservas para o painel. |
 
 Os contextos de Catálogo e Notificação foram extraídos para
-microsserviços independentes.
+microsserviços independentes. O serviço de Consulta mantém o read
+model, montado só a partir de eventos.
 
 O contexto de Reserva permanece na aplicação Next.js.
 
@@ -56,6 +60,7 @@ flowchart TD
 
     W --> R[Contexto de Reserva]
     W -->|REST| C[Microsserviço Catálogo]
+    R -->|SAGA: bloquear / liberar período| C
     W -->|REST| N[Microsserviço Notificação]
 
     C --> BC[(PostgreSQL Catálogo)]
@@ -69,9 +74,13 @@ flowchart TD
     P[Publicador Outbox] -->|Consulta eventos| BR
     P -->|Publicação confirmada| MQ[RabbitMQ]
 
-    MQ -->|Eventos| N
+    MQ -->|NOTIFICACAO_SOLICITADA| N
     N --> I[Consumidor idempotente]
     I --> BN[(PostgreSQL Notificação)]
+
+    MQ -->|RESERVA_SOLICITADA / STATUS_ALTERADO| Q[Microsserviço Consulta]
+    Q --> BQ[(PostgreSQL Consulta - read model)]
+    W -->|REST: painel| Q
 ```
 
 ### Serviços e infraestrutura
@@ -81,9 +90,11 @@ flowchart TD
 | Aplicação Web e Reserva | 3000 |
 | Microsserviço Catálogo | 3001 |
 | Microsserviço Notificação | 3002 |
+| Microsserviço Consulta (read model) | 3003 |
 | PostgreSQL Reserva | 55432 |
 | PostgreSQL Catálogo | 55433 |
 | PostgreSQL Notificação | 55434 |
+| PostgreSQL Consulta | 55435 |
 | RabbitMQ AMQP | 5672 |
 | RabbitMQ Management | 15672 |
 
@@ -106,6 +117,7 @@ OpenAPI 3.0.3.
 - Redocly CLI
 - Docker e Docker Compose
 - Vitest
+- SonarCloud
 - ESLint
 - GitHub Actions
 
@@ -127,8 +139,19 @@ OpenAPI 3.0.3.
 │   ├── equipe.md
 │   ├── requisitos.md
 │   └── visao-produto.md
+├── scripts/
+│   ├── aplicar-migracoes.sh
+│   ├── preparar-testes.sh
+│   ├── reconstruir-read-model.sh
+│   └── testar.sh
 ├── services/
 │   ├── catalogo/
+│   │   ├── database/
+│   │   ├── src/
+│   │   ├── Dockerfile
+│   │   ├── openapi.yaml
+│   │   └── package.json
+│   ├── consulta/
 │   │   ├── database/
 │   │   ├── src/
 │   │   ├── Dockerfile
@@ -179,6 +202,7 @@ e dependências.
 - Aplicação Web: http://localhost:3000
 - Catálogo: http://localhost:3001/recursos
 - Notificação: http://localhost:3002/notificacoes
+- Consulta (read model): http://localhost:3003/painel
 - RabbitMQ Management: http://localhost:15672
 
 Credenciais locais do RabbitMQ:
@@ -239,8 +263,12 @@ respectivos volumes são criados pela primeira vez.
 
 O Catálogo possui seis recursos de demonstração.
 
-Em ambientes com volumes existentes, novas migrações precisam
-ser aplicadas explicitamente.
+Em ambientes com volumes existentes, aplique as migrações novas
+com o script abaixo. Os scripts SQL são idempotentes:
+
+```bash
+./scripts/aplicar-migracoes.sh
+```
 
 A migração de ambientes antigos também exige a transferência
 dos dados históricos para os bancos dos microsserviços.
@@ -266,6 +294,7 @@ Get-Content .\services\catalogo\database\004-compensacoes.sql -Raw | docker comp
 | POST | /api/reservas | Criar uma solicitação de reserva. |
 | PATCH | /api/reservas | Atualizar o status de uma reserva. |
 | GET | /api/notificacoes | Consultar notificações. |
+| GET | /api/painel | Painel lido do read model (serviço de Consulta). |
 | PATCH | /api/notificacoes | Marcar uma notificação como lida. |
 
 ### Microsserviço Catálogo
@@ -275,7 +304,8 @@ Get-Content .\services\catalogo\database\004-compensacoes.sql -Raw | docker comp
 | GET | /health | Verificar a saúde do serviço. |
 | GET | /recursos | Listar recursos. |
 | GET | /recursos/:id | Consultar um recurso pelo ID. |
-| POST | /bloqueios | Criar bloqueio idempotente. |
+| GET | /recursos/:id/bloqueios | Listar os bloqueios ativos do recurso. |
+| POST | /bloqueios | Criar bloqueio idempotente (passo da SAGA). |
 | GET | /bloqueios/:sagaId | Consultar bloqueio da SAGA. |
 | DELETE | /bloqueios/:sagaId | Liberar bloqueio e registrar compensação. |
 
@@ -296,8 +326,96 @@ Contrato:
 
 [OpenAPI Notificação](services/notificacao/openapi.yaml)
 
+### Microsserviço Consulta (read model)
+
+| Método | Endpoint | Finalidade |
+| --- | --- | --- |
+| GET | /health | Verificar a saúde do serviço. |
+| GET | /painel | Totais por status, por setor e recursos mais reservados. |
+| GET | /reservas | Listar reservas com filtros `status`, `setor` e `recursoId`. |
+
+Contrato:
+
+[OpenAPI Consulta](services/consulta/openapi.yaml)
+
 O fluxo normal de geração de notificações de reservas utiliza
 eventos assíncronos pelo RabbitMQ.
+
+## SAGA orquestrada
+
+O contexto de Reserva coordena a aprovação distribuída
+([saga.orchestrator.ts](web/src/modules/reserva/saga.orchestrator.ts)).
+O Catálogo mantém os bloqueios em seu próprio banco de dados.
+A decisão, incluindo por que orquestrada e não coreografada, está no
+[ADR 0009](docs/adr/0009-saga-orquestrada.md).
+
+```mermaid
+flowchart TD
+    A[INICIADA] --> B[Solicitar bloqueio ao Catálogo]
+    B -->|Sucesso| C[RECURSO_BLOQUEADO]
+    C --> D[Confirmar reserva e registrar Outbox]
+    D -->|Transação local concluída| E[CONCLUIDA]
+    B -->|Falha| F[COMPENSANDO]
+    D -->|Falha sem confirmação local| F
+    E -->|Cancelamento| F
+    F -->|Liberação confirmada| G[COMPENSADA]
+    F -->|Falha de comunicação| H[FALHA_COMPENSACAO]
+    H -->|Recuperação automática| F
+```
+
+A confirmação da reserva, o evento de aprovação no Outbox e a
+conclusão da SAGA são persistidos na mesma transação local.
+Se a aprovação falhar após o bloqueio, a compensação solicita a
+liberação do recurso e a reserva permanece pendente.
+
+As tabelas `sagas_reserva`, `bloqueios` e `bloqueios_compensados`
+preservam o estado das operações. O identificador da SAGA permite
+repetir bloqueios e liberações de forma idempotente, sem reativar
+bloqueios já compensados.
+
+O recuperador automático, habilitado no Docker Compose por
+`SAGA_RECOVERY_ENABLED=true`, verifica operações pendentes em ciclos
+com intervalo de 10 segundos. Uma falha na entrega de notificações
+é tratada pelo Outbox, sem desfazer uma reserva confirmada.
+
+Para acompanhar as SAGAs:
+
+```bash
+docker compose exec -T postgres psql -U reserva -d reservamais -c "SELECT reserva_id, status, tentativas, ultimo_erro FROM sagas_reserva ORDER BY criado_em DESC;"
+```
+
+## Read model (CQRS)
+
+O painel da tela inicial combina dados da Reserva (status, período)
+e do Catálogo (nome e setor do recurso). Em vez de consultar os dois
+serviços a cada leitura, o serviço de Consulta mantém uma visão pronta,
+alimentada por eventos. A decisão está no
+[ADR 0010](docs/adr/0010-read-model-cqrs.md).
+
+```mermaid
+flowchart LR
+    R[Reserva] -->|mesma transação| O[(Outbox)]
+    O --> P[Publicador]
+    P -->|exchange topic reservamais.eventos| MQ[RabbitMQ]
+    MQ -->|RESERVA_SOLICITADA / STATUS_ALTERADO| C[Consulta: projeção]
+    C --> V[(visao_reservas)]
+    T[Tela: painel] -->|GET /api/painel| V
+```
+
+- O evento `RESERVA_SOLICITADA` leva uma cópia do nome, tipo e setor do
+  recurso. A projeção não chama o Catálogo.
+- A projeção é idempotente (tabela `eventos_processados`) e tolerante
+  à ordem: um evento atrasado não desfaz um status mais novo.
+- O painel é eventualmente consistente e mostra o horário da última
+  atualização.
+
+Para reconstruir o read model a partir dos eventos guardados no
+Outbox (replay):
+
+```bash
+./scripts/reconstruir-read-model.sh
+curl http://localhost:3003/painel
+```
 
 ## Comunicação assíncrona
 
@@ -366,43 +484,9 @@ INSERT ... ON CONFLICT (evento_id) DO NOTHING
 Essa estratégia impede que a entrega repetida de um mesmo
 evento gere notificações duplicadas.
 
-## SAGA orquestrada
-
-O contexto de Reserva coordena a aprovação distribuída. O Catálogo
-mantém os bloqueios em seu próprio banco de dados.
-
-```mermaid
-flowchart TD
-    A[INICIADA] --> B[Solicitar bloqueio ao Catálogo]
-    B -->|Sucesso| C[RECURSO_BLOQUEADO]
-    C --> D[Confirmar reserva e registrar Outbox]
-    D -->|Transação local concluída| E[CONCLUIDA]
-    B -->|Falha| F[COMPENSANDO]
-    D -->|Falha sem confirmação local| F
-    E -->|Cancelamento| F
-    F -->|Liberação confirmada| G[COMPENSADA]
-    F -->|Falha de comunicação| H[FALHA_COMPENSACAO]
-    H -->|Recuperação automática| F
-```
-
-A confirmação da reserva, o evento de aprovação no Outbox e a
-conclusão da SAGA são persistidos na mesma transação local.
-Se a aprovação falhar após o bloqueio, a compensação solicita a
-liberação do recurso e a reserva permanece pendente.
-
-As tabelas `sagas_reserva`, `bloqueios` e `bloqueios_compensados`
-preservam o estado das operações. O identificador da SAGA permite
-repetir bloqueios e liberações de forma idempotente, sem reativar
-bloqueios já compensados.
-
-O recuperador automático, habilitado no Docker Compose por
-`SAGA_RECOVERY_ENABLED=true`, verifica operações pendentes em ciclos
-com intervalo de 10 segundos. Uma falha na entrega de notificações
-é tratada pelo Outbox, sem desfazer uma reserva confirmada.
-
 ## Testes e integração contínua
 
-A versão atual possui 44 testes automatizados, executados
+A versão atual possui 64 testes automatizados, executados
 localmente e na CI:
 
 | Onde | Testes | O que provam |
@@ -410,7 +494,10 @@ localmente e na CI:
 | Web — regras de negócio | 15 unitários | Validações e conflitos de horário. |
 | Web — repositório de reservas | 12 de integração | Ciclo da reserva e gravação do evento no Outbox na mesma transação. |
 | Web — publicador do Outbox | 3 de integração | O evento só é marcado como publicado após a confirmação do broker; sem confirmação, continua pendente e é republicado depois. |
-| Web — SAGA de aprovação | 3 de integração | Conclusão da SAGA, compensação após bloqueio e recuperação de falhas. |
+| Web — SAGA de aprovação | 3 de integração | Conclusão da SAGA, compensação após falha depois do bloqueio e recuperação de uma compensação que falhou. |
+| Catálogo — bloqueios | 8 de integração | Períodos sobrepostos são recusados, bloqueio idempotente por SAGA, histórico da liberação e recusa de um bloqueio atrasado depois da compensação. |
+| Consulta — validação de eventos | 6 unitários | Só eventos de reserva bem formados alimentam o read model. |
+| Consulta — projeção | 6 de integração | Projeção idempotente, tolerante à ordem, painel e filtros. |
 | Notificação — validação de eventos | 7 unitários | Mensagens malformadas são rejeitadas. |
 | Notificação — consumidor idempotente | 4 de integração | A reentrega do mesmo evento, inclusive simultânea, gera uma única notificação. |
 
@@ -423,78 +510,42 @@ Os testes verificam:
 - Persistência de eventos no Outbox.
 - Ausência de gravação direta de novas notificações no banco antigo.
 - Ausência de evento de aprovação quando existe conflito.
-- Conclusão da SAGA, compensação após bloqueio e recuperação de falhas.
 - Publicação confirmada e republicação após falha do broker.
 - Idempotência do consumidor de notificações.
+- Conclusão da SAGA, compensação após bloqueio e recuperação de falhas.
+- Projeção do read model e indicadores do painel.
 
 ### Executar os testes localmente
 
-Com os containers em execução e Node.js instalado, execute
-na pasta raiz do projeto:
+Com os containers em execução e Node.js instalado, na pasta raiz:
 
 ```bash
 npm --prefix web ci
+npm --prefix services/catalogo ci
 npm --prefix services/notificacao ci
-```
+npm --prefix services/consulta ci
 
-Crie os bancos exclusivos de testes, caso ainda não existam:
-
-```bash
-docker compose exec -T postgres psql -U reserva -d postgres -c "CREATE DATABASE reservamais_test;"
-docker compose exec -T postgres psql -U reserva -d postgres -c "CREATE DATABASE notificacao_test;"
-```
-
-Aplique as migrações no Linux, macOS ou Git Bash:
-
-```bash
-for f in 001-inicial 003-separacao-catalogo 004-outbox 005-saga; do
-  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test < database/$f.sql
-done
-
-for f in services/notificacao/database/*.sql; do
-  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d notificacao_test < $f
-done
-```
-
-Ou no PowerShell:
-
-```powershell
-foreach ($f in "001-inicial", "003-separacao-catalogo", "004-outbox", "005-saga") {
-  Get-Content ".\database\$f.sql" -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d reservamais_test
-}
-
-Get-ChildItem .\services\notificacao\database\*.sql | ForEach-Object {
-  Get-Content $_.FullName -Raw | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U reserva -d notificacao_test
-}
-```
-
-Execute os testes da aplicação Web:
-
-```bash
-export TEST_DATABASE_URL="postgresql://reserva:reserva_dev@127.0.0.1:55432/reservamais_test"
+./scripts/preparar-testes.sh
+./scripts/testar.sh
 npm --prefix web run lint
-npm --prefix web test
-npm --prefix web run build
 ```
 
-E os testes do microsserviço de Notificação:
-
-```bash
-export TEST_DATABASE_URL="postgresql://reserva:reserva_dev@127.0.0.1:55432/notificacao_test"
-npm --prefix services/notificacao test
-```
-
-No PowerShell, troque `export VARIAVEL="valor"` por
-`$env:VARIAVEL="valor"`.
+O primeiro script recria os bancos `reservamais_test`, `catalogo_test`,
+`notificacao_test` e `consulta_test` no PostgreSQL do Compose e aplica
+as migrações.
+O segundo executa os testes de cada serviço. No Windows, use o
+Git Bash.
 
 Resultado esperado:
 
 ```text
 Web:         Tests  33 passed (33)
+Catálogo:    Tests   8 passed (8)
 Notificação: Tests  11 passed (11)
+Consulta:    Tests  12 passed (12)
 ```
 
-Sem a variável TEST_DATABASE_URL, os testes de integração
+Sem a variável `TEST_DATABASE_URL`, os testes de integração
 são ignorados.
 
 Nunca utilize o banco principal para executar testes
@@ -512,13 +563,17 @@ A integração contínua está configurada para realizar:
 - Preparação dos bancos de testes.
 - Aplicação das migrações SQL.
 - Verificação com ESLint.
-- Execução dos testes automatizados da Web e da Notificação.
+- Execução dos testes automatizados da Web, do Catálogo, da Notificação e da Consulta.
 - Build da aplicação Web.
 - Build do microsserviço Catálogo.
 - Build do microsserviço Notificação.
+- Build do microsserviço Consulta.
 - Validação dos contratos OpenAPI.
 - Validação da configuração Docker Compose.
 - Comentários automáticos em PRs quando houver falhas.
+- Análise de qualidade e cobertura no SonarCloud, configurada em
+  [sonar-project.properties](sonar-project.properties). A etapa só é
+  executada quando o segredo `SONAR_TOKEN` está cadastrado no repositório.
 
 ## Testes de recuperação e idempotência
 
@@ -559,7 +614,37 @@ Resultado observado durante a validação local:
 - Evento publicado após a recuperação.
 - Notificação exibida sem recriar a reserva.
 
-### Cenário 2 — Idempotência
+### Cenário 2 — Catálogo fora do ar durante a aprovação (SAGA)
+
+Crie uma reserva pela interface Web e derrube o Catálogo:
+
+```bash
+docker compose stop catalogo
+```
+
+Tente aprovar a reserva. A tela informa que o Catálogo não respondeu
+e a reserva continua pendente. Como a liberação também não pôde ser
+feita, a SAGA fica em `FALHA_COMPENSACAO`:
+
+```bash
+docker compose exec -T postgres psql -U reserva -d reservamais -c "SELECT reserva_id, status, tentativas FROM sagas_reserva ORDER BY criado_em DESC LIMIT 3;"
+```
+
+Religue o Catálogo:
+
+```bash
+docker compose start catalogo
+```
+
+Em alguns segundos o recuperador automático conclui a compensação e a
+SAGA passa para `COMPENSADA` (o recuperador roda a cada 10 s). Aprove de novo: a reserva é confirmada e
+o bloqueio aparece em http://localhost:3001/recursos/1/bloqueios.
+
+Para ver o conflito, crie duas reservas sobrepostas para o mesmo
+recurso e aprove as duas: o Catálogo recusa o segundo bloqueio, a SAGA
+é compensada e a segunda reserva continua pendente.
+
+### Cenário 3 — Idempotência
 
 Em ambiente de desenvolvimento, selecione o UUID de um
 evento de teste já publicado.
@@ -602,10 +687,7 @@ publicação de um evento de teste.
 
 Não execute esse procedimento em ambiente de produção.
 
-Os cenários de recuperação e idempotência foram validados
-manualmente no ambiente local.
-
-### Cenário 3 — Falha de compensação da SAGA
+### Cenário 4 — Falha de compensação da SAGA no cancelamento
 
 Em ambiente de desenvolvimento, crie e aprove uma reserva de teste.
 Mantenha a página aberta e interrompa o Catálogo:
@@ -649,8 +731,8 @@ LIBERADO. A recuperação ocorreu sem alterações manuais nos bancos.
 | D2 | Monólito modular | Implementado |
 | D3 | Extração de microsserviços | Implementado |
 | D4 | Outbox e consumidor idempotente | Implementado, com testes na CI |
-| D5 | SAGA | Validado localmente |
-| D6 | CQRS e Event Sourcing | Planejado |
+| D5 | SAGA | Implementado, com testes que forçam as falhas |
+| D6 | CQRS e Event Sourcing | Read model implementado, com replay a partir do Outbox |
 | D7 | Circuit Breaker e rastreamento | Planejado |
 | D8 | Deploy e testes de caos | Planejado |
 | E9 | Apresentação final | Planejado |
@@ -667,8 +749,8 @@ das entregas pela disciplina.
 - [ADR 0006 — Extração de microsserviços](docs/adr/0006-extracao-de-microsservicos.md)
 - [ADR 0007 — RabbitMQ e Outbox](docs/adr/0007-rabbitmq-e-outbox.md)
 - [ADR 0008 — Consumidor idempotente](docs/adr/0008-consumidor-idempotente.md)
-
 - [ADR 0009 — SAGA orquestrada](docs/adr/0009-saga-orquestrada.md)
+- [ADR 0010 — Read model (CQRS)](docs/adr/0010-read-model-cqrs.md)
 
 ## Limitações atuais
 
@@ -689,7 +771,6 @@ das entregas pela disciplina.
   no Catálogo; a validação local de conflitos permanece ativa.
 - Testes automatizados da SAGA simulam a comunicação com o Catálogo;
   a falha real foi validada manualmente.
-- Nova configuração da CI da D5 pendente de validação no GitHub.
 
 ## Licença
 
